@@ -171,7 +171,7 @@
      白くする前より**広がって**いる。コントラストも 7.13 -> 7.21 で下がっていない。 */
   --tint-mix: 90%;                        /* タグの色を残す割合。残りは --bg */
   --tint-o: .65;                           /* 膜の濃さ */
-  --tint-o-started: .40;                   /* 着手済み（薄くする側）では膜も引く。o の約 .62 倍 */
+  --tint-o-started: .18;                   /* 今日は終わり（着手済み・薄くする側）では膜も引く。o の約 .28 倍。2026-11-30「未着手、今日は終わり、完了でもう少し違いをはっきり」で .40 → .18 */
   /* 照りを落とした版。きっかけの枠の「強調」で使う（下の .is-mark を見よ）。
      明はほぼそのまま、暗は大きく落とす（落とさないと文字が 4.5 を割る） */
   --bub-glow-lo: rgba(255,255,255,.55);
@@ -189,7 +189,7 @@
        どちらも前より良い。mix をこれ以上上げると濃さを上げても 4.5 に寄っていく。 */
     --tint-mix: 30%;
     --tint-o: .88;
-    --tint-o-started: .46;                 /* 明と同じく o の約 .52 倍 */
+    --tint-o-started: .24;                 /* 明と同じく o の約 .27 倍（2026-11-30 .46 → .24） */
     --bub-glow-lo: rgba(255,255,255,.12);
   }
 }
@@ -462,6 +462,19 @@
 /* 染めてあるバブルは、薄くする側では膜も引く */
 .bub.is-tinted.is-started .tint { opacity: var(--tint-o-started); }
 
+/* ---------- 3 つの見分け（2026-11-30 利用者の指示「今日のタスクで未着手、今日は終わり、完了でもう少し違いをはっきりさせて」「泡の視覚的な話」）----------
+   前は、今日の画面の泡がみな「今日」の色に染まっていて、今日は終わりは膜を少し引くだけだったので、未着手とほとんど同じに見えた。
+   色・縁・印の 3 つで分ける（色だけに頼らない。WCAG 1.4.1）：
+                 色             縁              印     大きさ
+     未着手      そのまま       なし            なし   そのまま（何も変えない。沈ませると山に見える §0）
+     今日は終わり 薄く（.18）   点線の輪（置いて休ませている形） なし   そのまま
+     完了        色を外す（すりガラス） 細い実線     ✓ の丸  一回り小さく・薄く
+   赤は使わない。完了も祝わない（紙吹雪・光・跳ねなし）。きっかけの強調（.is-mark）はこの外 */
+.bub.is-started:not(.is-done):not(.is-mark) .skin {
+  outline: 1.5px dashed color-mix(in srgb, var(--bub-text) 42%, transparent);
+  outline-offset: -4px;
+}
+
 /* ---------- 着手済み・強調（opts.startedLook: 'mark'） ----------
    きっかけの枠だけこちら。あそこは常設で、並ぶのは習慣なので
    「今日それに触ったか」がひと目で要る。引っ込めず、前に出す。
@@ -532,15 +545,26 @@
 .bub.is-done .skin::after {
   content: '✓';
   position: absolute;
-  right: 13%; bottom: 12%;
-  font-size: 15px; line-height: 1;
-  font-weight: 600;
-  color: var(--bub-text);
-  opacity: .7;
+  right: 9%; bottom: 8%;
+  width: 20px; height: 20px; border-radius: 50%;
+  display: grid; place-items: center;
+  font-size: 12px; line-height: 1;
+  font-weight: 700;
+  /* 2026-11-30：薄い ✓ だけでは見分けにくかったので、本文の色の小さな丸に白抜きの ✓（上の「3 つの見分け」） */
+  color: var(--surface, #fff);
+  background: color-mix(in srgb, var(--bub-text) 72%, transparent);
   pointer-events: none;                   /* 指も鍵盤も素通りさせる */
 }
 /* 枠の中（リスト表示・きっかけ）の小さい玉では、本文にかぶるので一段小さく */
-.bub.is-fixed.is-done .skin::after { font-size: 12px; right: 10%; bottom: 9%; }
+.bub.is-fixed.is-done .skin::after { width: 16px; height: 16px; font-size: 10px; right: 7%; bottom: 6%; }
+/* 完了は色を外し、すりガラスのような平らな膜と細い実線の縁にする（今日の色・タグの色を引く） */
+.bub.is-tinted.is-done .tint { opacity: 0; }
+.bub.is-done .skin {
+  background:
+    radial-gradient(circle at 31% 24%, color-mix(in srgb, var(--bub-glow) 25%, transparent) 0%, transparent 42%),
+    color-mix(in srgb, var(--surface, #fff) 55%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--bub-text) 28%, transparent);
+}
 
 /* 照りを落とす。.is-started（.34）より下げるので、この行は is-started の
    あとに置いてある——両方付いているときは、こちらが勝つ */
@@ -557,7 +581,7 @@
    ・薄く：.skin ごと薄くするので文字も薄くなる。読むときのために、
      触れている・鍵盤で選んでいる・中央に出している・掴んでいる間は元に戻す。 */
 .bub.is-done .skin {
-  scale: .8; opacity: .55;
+  scale: .8; opacity: .7;   /* 2026-11-30 .55 → .7（色を外したぶん、薄くしすぎない） */
   transition: transform .16s cubic-bezier(.3,1.4,.5,1), box-shadow .2s, opacity .18s, scale .18s;
 }
 /* 指の端末では :hover が離したあとも残るので、マウスのときだけ */
