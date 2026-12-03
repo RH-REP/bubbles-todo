@@ -1383,6 +1383,8 @@ function onBubblePointer(ev) {
 let placeRow = null;
 function placeRowOn() {
   if (!bubbleDrag || !placeRow) return false;
+  /* 2026-12-03 Issue #101「…今日の大事とさっとやるのエリアを消して」: 既定では出さない。設定でオンにしたときだけ（js/prefs.js の seaPlace） */
+  try { if (!loadPrefs().seaPlace) return false; } catch (e) { return false; }
   if (gathering && gridMode === 'quad') return false;
   const tag = faceTag(curFace);
   return !(tag && (tag.id === 'done' || tag.id === 'hold'));
