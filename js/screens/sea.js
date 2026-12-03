@@ -484,6 +484,10 @@ function calIcon() {
 const PAST_ONLY = '\u0000past';
 const FUTURE_ONLY = '\u0000future';
 const PAST_NAME = '今日より前';
+/* 未完了（2026-12-03 ユーザーの指示「長期保留、完了以外の全てが見れるものを作って（未完了を確認したい）」）。
+   タグ・日付を問わず、完了でも長期保留（期間の外を含む）でもないものを全部出す。ほかの行と重ねても「または」なので、これ 1 つで足りる */
+const OPEN_ALL = '\u0000open';
+const OPEN_NAME = '未完了';
 const FUTURE_NAME = '今日より後';
 const narrowSet = new Set();
 let shown = false;
@@ -837,7 +841,8 @@ function centerItems() {
   return capForSea(live.filter(t => {
     const tags = tagsOfSafe(t.id);
     for (const k of narrowSet) {
-      if (k === PAST_ONLY) { if (hasPastDay(t, key)) return true; }
+      if (k === OPEN_ALL) { if (!isHoldItem(t)) return true; }
+      else if (k === PAST_ONLY) { if (hasPastDay(t, key)) return true; }
       else if (k === FUTURE_ONLY) { if (hasFutureDay(t, key)) return true; }
       else if (tags.indexOf(k) >= 0) return true;
       else if (k === 'hold' && spanHeldSafe(t, key)) return true;   /* 長期保留で絞れば、期間の外も出す */
@@ -856,7 +861,7 @@ function narrowChoices() {
      「自分のタグ」は special でないもの（最初から置いてある 仕事・プライベート も、
      名前を変えたり消したりできるので、こちらに入れる）。並びは作った順のまま。
      group は一覧の小見出しに使う（openNarrowPop） */
-  const out = [{ id: null, name: CENTER_VIEW_NAME, group: 'clear' }];
+  const out = [{ id: null, name: CENTER_VIEW_NAME, group: 'clear' }, { id: OPEN_ALL, name: OPEN_NAME, group: 'open' }];
   const mine = [];
   const fixed = [];
   if (has('tags')) {
