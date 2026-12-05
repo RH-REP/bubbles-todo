@@ -114,7 +114,7 @@
    persist() が前回の保存と比べて付ける。サーバーに繋がなくても付けて保存する
    （あとから繋いだときに、どれが新しいかが判るように）。 */
 
-import { stampChanges, initialStamps, recordsOf } from './merge.js';
+import { stampChanges, initialStamps, recordsOf, mergeState, sameStamps } from './merge.js';
 import { quadrantFor, sizeOf } from './priority.js';
 import { findSea, boxKey } from './spacelist.js';
 import { isPersonal, regionOfSpace } from './regions.js';
@@ -3827,3 +3827,52 @@ store.canBeCove = (...a) => store.canBeSea(...a);
 store.addCove = (...a) => store.addSea(...a);
 store.removeCove = (...a) => store.removeSea(...a);
 store.moveCove = (...a) => store.moveSea(...a);
+
+/* ■ ほかのタブ・窓の保存を取り込む（2026-12-05 Issue #103）
+
+   保存（persist）は、このタブが持っている記録を丸ごと箱へ書く。同じ海を 2 つのタブで開いていると、
+   片方で足した泡・直した中身が、もう片方の保存（閉じるときの位置の保存など）で古い写しに戻っていた。
+   ほかの海へ泡を移す口（moveOut）も移し先の箱へじかに書くので、移し先を開いているタブで同じことが起きた。
+
+   そこで、ほかのタブがこの海の箱（同じ鍵）に書いたら、その中身を今の記録に重ねる
+   （mergeState。記録ごとに新しいほう。消した印も新しい順）。印が変わったときだけ applyState で入れ替える
+   （サーバーと合わせたときと同じ道。画面は on() の知らせで描き直す）。
+
+   ・重ねた結果が今と同じ印なら何もしない（書かない。タブどうしで行ったり来たりしない）
+   ・読めない中身・印を持たない中身・消された箱（newValue が無い）は重ねない
+   ・すべて初期化の途中（halted）は重ねない
+   ・サーバーへ送る合図（onPersist）は出さない。送るのは、書き換えたタブ自身
+   -> 入れ替えたか */
+function absorbBox(raw) {
+  if (halted || typeof raw !== 'string' || !raw) return false;
+  let parsed = null;
+  try { parsed = JSON.parse(raw); } catch (e) { return false; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return false;
+  const st = parsed.stamps;
+  if (!st || typeof st !== 'object' || Array.isArray(st)) return false;
+  const doc = Object.assign({}, parsed);
+  delete doc.stamps;
+  const local = store.exportState();
+  let merged = null;
+  try { merged = mergeState(local, { doc, stamps: st }); } catch (e) { return false; }
+  if (sameStamps(merged.stamps, local.stamps)) return false;
+  return store.applyState(merged);
+}
+/* 箱の中身（文字列）を渡して重ねる。storage の知らせと、テストが使う。画面は使わない */
+store.absorbBox = absorbBox;
+
+/* window の無い所（テスト）では聞かない */
+if (typeof window !== 'undefined' && window && typeof window.addEventListener === 'function') {
+  /* storage は、ほかのタブ・窓が書いたときだけ届く（自分の書き込みでは届かない） */
+  window.addEventListener('storage', (ev) => {
+    if (!ev || ev.key !== KEY || typeof ev.newValue !== 'string') return;
+    absorbBox(ev.newValue);
+  });
+  /* 戻る・進むで、止めてあった画面がそのまま戻ったとき（persisted）。止まっている間の storage は届かないので、箱を読み直す */
+  window.addEventListener('pageshow', (ev) => {
+    if (!ev || !ev.persisted) return;
+    let raw = null;
+    try { raw = localStorage.getItem(KEY); } catch (e) { raw = null; }
+    absorbBox(raw);
+  });
+}
