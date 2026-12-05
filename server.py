@@ -354,7 +354,7 @@ class SeaList:
         color = str(e.get('color') or '')
         try:
             at = max(0, int(e.get('at') or 0))
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):   # OverflowError: 1e999（無限大）
             return None
         if not name or not SEA_COLOR_RE.match(color):
             return None
@@ -818,7 +818,11 @@ def make_handler(spaces, cfg: Config = None):
                 return None
             try:
                 body = json.loads(self.rfile.read(n).decode('utf-8'))
-            except (ValueError, UnicodeDecodeError):
+                # 片割れのサロゲート（"\ud83d" だけ。絵文字が途中で切れた字）は json.loads を通るが、UTF-8 のファイルには書けない。
+                # 通すと、書き込みの途中で例外になって応答が返らず、端末がやり直すたびに一時ファイルと同じ中身の控えが増える。
+                # ここで断る（UnicodeEncodeError は ValueError の仲間。2026-12-05 Issue #102）
+                json.dumps(body, ensure_ascii=False).encode('utf-8')
+            except (ValueError, UnicodeDecodeError, RecursionError):   # RecursionError: 深すぎる入れ子
                 self.send_json(400, {'error': 'bad body'})
                 return None
             if not isinstance(body, dict):
@@ -928,7 +932,10 @@ def make_handler(spaces, cfg: Config = None):
             # 入れる海だけを返し、端末が鍵の入れる置き場を新しくできるよう access も返す
             if owner:
                 rows = cfg.sea_list.merge(body.get('spaces'))
-            elif cfg.auth == 'passkey' and isinstance(body.get('spaces'), list):
+            elif cfg.auth == 'passkey' and isinstance(body.get('spaces'), list) and self.session():
+                # 書き換えを受けるのは端末の通行証だけ（海の管理 sea_admin と同じ。2026-12-05 Issue #102）。
+                # who() は OAuth の通行証（読むだけのものも）も通すので、前はそれでも海の名前・色・消した印を書き換えられた。
+                # OAuth の通行証は下の「読むだけ」に落ちる（一覧は今までどおり返す）
                 mine = [e for e in body['spaces'] if isinstance(e, dict) and roles.get(e.get('id')) == 'owner']
                 rows = cfg.sea_list.merge(mine) if mine else cfg.sea_list.read()
             else:
@@ -1161,6 +1168,13 @@ def make_handler(spaces, cfg: Config = None):
                     self.headers.replace_header('X-Bubbles-Space', saved)
             if not sp:
                 return None
+            m = self.machine()
+            if m is not None:
+                # 機械の鍵が効くのは GET・PUT /api/data だけ（冒頭の説明のとおり。2026-12-05 Issue #102）。
+                # authed_space を通るので、前は機械の鍵でも押して取るバックアップ（端末の控え。ほかの海も入る）を読み書きできた
+                log_event('machine-forbidden', self.ip(), f'name={m["name"]} snapshots')
+                self.send_json(403, {'error': 'forbidden'})
+                return None
             return Snapshots(sp[1].dir)
 
         def snapshots_get(self, path):
@@ -1191,7 +1205,11 @@ def make_handler(spaces, cfg: Config = None):
         def schema(self):
             """端末が言う記録の形のバージョン（X-Bubbles-Schema）。無い・読めないときは 0"""
             v = (self.headers.get('X-Bubbles-Schema', '') or '').strip()
-            return int(v) if v.isdigit() and len(v) < 6 else 0
+            # isdigit() は「²」のような字も通すが、int() は読めない。読めないものは 0（2026-12-05 Issue #102）
+            try:
+                return int(v) if v.isdigit() and len(v) < 6 else 0
+            except ValueError:
+                return 0
 
         # --- claude.ai の接続（OAuth 2.1。oauth_server.py） ---
         def oauth_on(self):
@@ -1431,7 +1449,7 @@ def make_handler(spaces, cfg: Config = None):
                 data = body['data']
                 if not isinstance(data, dict) or not isinstance(data.get('doc'), dict):
                     raise ValueError('data.doc')
-            except (ValueError, KeyError, TypeError):
+            except (ValueError, KeyError, TypeError, OverflowError):   # OverflowError: base が 1e999（無限大）
                 return self.send_json(400, {'error': 'bad body'})
             # 記録の形の版。古い版（頭書きの無い前の版を含む）の書き込みは、記録に触れずに断る
             if self.schema() < cfg.min_schema:
@@ -1700,8 +1718,13 @@ def make_handler(spaces, cfg: Config = None):
             parts = rel.split('/')
             if '..' in parts or not (rel in PUBLIC_FILES or (len(parts) > 1 and parts[0] in PUBLIC_DIRS)):
                 return self.send_json(404, {'error': 'not found'})
-            f = (ROOT / rel).resolve()
-            if ROOT not in f.parents or not f.is_file():
+            # 長すぎる名前・読めない字の道は、OS が例外を返すことがある。応答なしで切らずに 404 にする（2026-12-05 Issue #102）
+            try:
+                f = (ROOT / rel).resolve()
+                ok = ROOT in f.parents and f.is_file()
+            except (OSError, ValueError):
+                ok = False
+            if not ok:
                 return self.send_json(404, {'error': 'not found'})
             ctype = TYPES.get(f.suffix, 'application/octet-stream')
             return self.send(200, f.read_bytes(), ctype)

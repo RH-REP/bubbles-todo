@@ -168,6 +168,7 @@ export function readBackup(text) {
   }
   if (!p.boxes || typeof p.boxes !== 'object' || Array.isArray(p.boxes)) throw new Error('バックアップのファイルが壊れている');
   delete p.server;                       /* 控えには入れていない。入っていても使わない */
+  delete p.servers;                      /* 同じ（海域ごとの住所と鍵。2026-12-05 Issue #102。残すと、手で作ったファイルから戻したときに、その住所へ鍵つきで繋いでしまう） */
   if (!Array.isArray(p.seas)) p.seas = [];
   return p;
 }
@@ -207,6 +208,8 @@ function idbDo(idb, mode, fn) {
     const req = fn(tx.objectStore(DB_STORE));
     tx.oncomplete = () => { db.close(); resolve(req && req.result); };
     tx.onerror = () => { db.close(); reject(tx.error); };
+    /* 書き込みが取りやめになったとき（容量など）は error が来ないことがある。待ったままにしない（js/localbackup.js と同じ。2026-12-05 Issue #102） */
+    tx.onabort = () => { db.close(); reject(tx.error || new Error('書けなかった')); };
   }));
 }
 export function idbHandles(idb = globalThis.indexedDB) {

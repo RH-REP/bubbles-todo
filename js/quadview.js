@@ -109,7 +109,8 @@ export function createQuadView(host, opts = {}) {
 export function dropToQuad(id, k) {
   const t = store.get(id);
   if (!t) return false;
-  const before = { urgent: t.urgent, important: t.important };
+  /* dueKind（外の約束・自分の目安）も控える。急ぐを外すと store が欄ごと消すので、控えないと取り消しで戻らない（2026-12-05 Issue #102） */
+  const before = { urgent: t.urgent, important: t.important, dueKind: t.dueKind || null };
   if (!store.setQuadrant(id, k)) return false;
   const a = Array.from(String(t.text));
   const nm = a.length > 14 ? a.slice(0, 14).join('') + '…' : String(t.text);

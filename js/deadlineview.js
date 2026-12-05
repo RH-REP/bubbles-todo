@@ -50,6 +50,7 @@ export function createDeadlineView(host, opts = {}) {
   let area = loadArea();
   let lastItems = [];
   let lastOpt = {};
+  let endShown = false;   /* 完了の海で、右端（今日）へ寄せ終えたか。clear() と、完了でない面を描いたときに戻す */
   const wxBar = el('div', 'dl-wxbar');
   const pick = el('select', 'dl-wxarea');
   pick.setAttribute('aria-label', '天気を見る地域');
@@ -182,6 +183,8 @@ export function createDeadlineView(host, opts = {}) {
     const lgEnd = legend.querySelector('.lg-end');
     if (lgEnd) lgEnd.lastChild.textContent = done ? '完了した日' : '終了日';
     legend.querySelectorAll('.lg-day, .lg-span').forEach(x => { x.style.display = done ? 'none' : ''; });
+    /* 完了の海で、もう右端へ寄せたあとに横へ動かしていたら、その位置を覚えておく（表を空にする前に読む。下で戻す） */
+    const keepLeft = (done && endShown && scroller.scrollLeft > 0) ? scroller.scrollLeft : null;
     table.replaceChildren();
     /* 日付の泡が無い海でも、日付の見出し（天気・祝日）は出す（2026-11-13 Issue #54）。
        前は泡が無いと表ごと隠していたので、個人で取った天気が、まだ日付の泡の無い共有の海では見えなかった。
@@ -279,10 +282,16 @@ export function createDeadlineView(host, opts = {}) {
       table.appendChild(row);
     });
     /* 完了の海は右端が今日。開いたときに今日の側を見せる（描いたあとの幅で寄せる） */
-    if (done) requestAnimationFrame(() => { scroller.scrollLeft = scroller.scrollWidth; });
+    /* 寄せるのは開いたときだけ（2026-12-05 Issue #102）。前は描き直すたび（祝日の見出しを押す・記録が変わる・
+       サーバーと合わせる）に右端へ戻り、前の日を見ている途中で今日へ飛ばされていた。
+       描き直しでは、見ていた位置（keepLeft）へ戻す。位置が 0 に戻っている（面を出し直した）ときは右端へ寄せる */
+    if (done) {
+      requestAnimationFrame(() => { scroller.scrollLeft = keepLeft != null ? keepLeft : scroller.scrollWidth; });
+      endShown = true;
+    } else endShown = false;
   }
 
-  function clear() { table.replaceChildren(); }
+  function clear() { table.replaceChildren(); endShown = false; }
 
   /* 列の印。休み（日曜・祝日）と土曜で地の色を変える */
   function dayClass(c, i) {

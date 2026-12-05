@@ -109,6 +109,23 @@ await test('片方しか base から変えていなければ、今までどお�
   assert.ok(sameStamps(m.stamps, old.stamps));
 });
 
+/* 2026-12-05 Issue #102: 変えて元に戻した todo は、中身が base と同じまま印だけ新しい。
+   「変えていないほう」が新しくても、もう片方の書き換えを戻さない */
+await test('中身が base と同じで印だけ新しいほうは、もう片方の書き換えを戻さない', async () => {
+  const r = state(todo({ detail: 'B', firstStep: '紙を出す' }), T1);   /* 秘書が直した */
+  const l = state(todo({}), T2);                                        /* 盤は消して元に戻した（中身は base のまま、印は新しい） */
+  assert.equal(mergeState(l, r).doc.todos[0].detail, 'A', '記録ごとの合わせだけだと、変えていない盤が勝つ');
+  const m = mergeState3(base, l, r);
+  assert.equal(m.doc.todos[0].detail, 'B', '秘書の本文が残る');
+  assert.equal(m.doc.todos[0].firstStep, '紙を出す', '秘書が足した欄が残る');
+  assert.ok(m.stamps['todo:q1'][0] > T2, '両方より新しい印（サーバーにも届く）');
+  const y = mergeState3(base, r, l);
+  assert.deepEqual(m.doc.todos, y.doc.todos, '入れ替えても同じ答え');
+  assert.ok(sameStamps(m.stamps, y.stamps));
+  /* 送ったあとは止まる */
+  assert.ok(sameStamps(mergeState3({ todos: m.doc.todos }, m, m).stamps, m.stamps));
+});
+
 await test('片方が消した（墓石）todo は合わせない', async () => {
   const gone = { doc: { todos: [], log: [] }, stamps: { 'todo:q1': [T1, 0], 'order:todo': [T1, 1] } };
   const m = mergeState3(base, local, gone);

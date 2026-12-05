@@ -1595,9 +1595,17 @@ function dropToSea(id) {
     today: !!t.today,
     gap: typeof store.isGap === 'function' ? !!store.isGap(id) : false,
     anchors: (typeof store.anchorsOf === 'function' && store.anchorsOf(id)) || [],
+    /* すきまの枠は setGap(false) で空くので、取り消しのために控える（2026-12-05 Issue #102） */
+    slots: typeof store.gapSlotsOf === 'function' ? store.gapSlotsOf(id).slice() : [],
   };
+  /* 先の日を映しているときは、その日からも外す（2026-12-05 Issue #102）。setToday は今日の日付だけを外すので、
+     前は「海へ戻した」と出るのに、泡は映している日に残っていた。過ぎた日はその日の記録なので外さない */
+  const day = curDay();
+  const onDay = day > todayKey() && typeof store.setDay === 'function'
+    && typeof store.daysOf === 'function' && store.daysOf(id).indexOf(day) >= 0;
 
   store.setToday(id, false);
+  if (onDay) store.setDay(id, day, false);
   if (typeof store.setGap === 'function') store.setGap(id, false);
   if (typeof store.clearAnchors === 'function') store.clearAnchors(id);
 
@@ -1605,7 +1613,9 @@ function dropToSea(id) {
     label: '元に戻す',
     on: () => {
       if (before.today) store.setToday(id, true);
+      if (onDay) store.setDay(id, day, true);
       if (before.gap && typeof store.setGap === 'function') store.setGap(id, true);
+      if (before.gap && typeof store.setGapSlot === 'function') before.slots.forEach(s => store.setGapSlot(id, s, true));
       if (typeof store.setAnchor === 'function') {
         before.anchors.forEach(a => store.setAnchor(id, typeof a === 'string' ? a : a && a.id, true));
       }
@@ -2860,7 +2870,9 @@ export default {
        「明日」を映したまま2日放っておくと、開き直したときに過去を映していて、
        しかもタブの落とし先がそこになる——という置き去りを防ぐ。
        自分で過去へなぞって見に行くぶんは、この後いつでもできる */
-    if (viewDay && viewDay < todayKey()) { viewDay = null; announceDay(); }
+    /* 映していた日がちょうど今日になったとき（明日を映したまま日が変わった）も、今日として扱う（2026-12-05 Issue #102。
+       前は < だったので、タブの字が「12/6」のまま残り、戻るを 1 回余分に押すことになっていた） */
+    if (viewDay && viewDay <= todayKey()) { viewDay = null; announceDay(); }
     placeDayRow();
     /* ここで初めてペインが display:flex になる。寸法が取れるのはこの時点から */
     if (field && !quadOn && !listOn) { field.relayout(); field.start(); }
@@ -2873,7 +2885,9 @@ export default {
     if (filterPop) { closeFilterPop(true); return true; }
     if (dayPop) { closeDayPop(); return true; }
     if (suggest) { closeSuggest(); return true; }
-    if (detail) { closeDetail(); return true; }
+    /* detail は 1 度作ると使い回す（閉じても null に戻らない）。開いているかは id で見る（2026-12-05 Issue #102。
+       前は 1 度でも詳細を開くと、以後の戻るがここで止まり、日も戻らず、海へも行かなかった） */
+    if (detail && detail.id) { closeDetail(); return true; }
     if (viewDay) { goDay(todayKey()); return true; }
     return false;
   },

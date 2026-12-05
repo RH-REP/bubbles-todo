@@ -1965,7 +1965,11 @@ export const store = {
       if (cur) { store.uncomplete(cur.id); return true; }
       return store.restore({ item: snapshot, index: items.length });
     }
-    const t = snapshot.item;
+    /* 消してから戻すまでの間にサーバーと合わせる（applyState）と、一覧の項目は作り直されていて、
+       控えの項目（snapshot.item）はもう一覧に居ない。そのままだと下の「同じ id の別の項目が居る」で
+       何もせずに終わり、「元に戻す」が効かない。いま一覧に居る、消した印の付いた同じ id のほうを掘り起こす（2026-12-05 Issue #102） */
+    const cur = findAny(snapshot.item.id);
+    const t = (cur && cur.trashed) ? cur : snapshot.item;
     /* 完了したまま消したものを戻すときは、完了のまま戻す（勝手に取り消さない） */
     t.done = !!t.done;
     if (!t.done) t.doneAt = null;

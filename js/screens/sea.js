@@ -1342,7 +1342,12 @@ function dropToTab(id, tabId) {
 function clearAll(id, t) {
   const anchors = Array.isArray(t.anchors) ? t.anchors.slice() : [];
   const wasPlan = has('isPlan') && store.isPlan(id);
-  if (!t.today && !t.gap && !anchors.length && !wasPlan) return;   /* もう海にいる */
+  /* 外す前の値を控える（2026-12-05 Issue #102）。t は store の生きている項目そのものなので、
+     外したあとに t.today・t.gap を読むともう false で、［取り消す］が今日・すきまを戻せていなかった。
+     すきまの枠は setGap(false) で空くので、これも控える */
+  const wasToday = !!t.today, wasGap = !!t.gap;
+  const slots = has('gapSlotsOf') ? store.gapSlotsOf(id).slice() : [];
+  if (!wasToday && !wasGap && !anchors.length && !wasPlan) return;   /* もう海にいる */
 
   if (has('setToday')) store.setToday(id, false);
   if (has('setGap')) store.setGap(id, false);
@@ -1353,8 +1358,9 @@ function clearAll(id, t) {
   toast('「' + trim(t.text) + '」を海へ戻した', {
     label: '取り消す',
     on: () => {
-      if (t.today && has('setToday')) store.setToday(id, true);
-      if (t.gap && has('setGap')) store.setGap(id, true);
+      if (wasToday && has('setToday')) store.setToday(id, true);
+      if (wasGap && has('setGap')) store.setGap(id, true);
+      if (wasGap && has('setGapSlot')) slots.forEach(s => store.setGapSlot(id, s, true));
       if (has('setAnchor')) anchors.forEach(a => store.setAnchor(id, a, true));
       if (wasPlan && !anchors.length && has('setPlan')) store.setPlan(id, true);
     },

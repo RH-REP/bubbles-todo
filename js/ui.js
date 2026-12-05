@@ -10,10 +10,14 @@ export function el(tag, className, html) {
 /* 画面の !（改善のコメント。js/feedback.js）を触っている／打っているか。
    ! とその欄は body の直下に、どの板よりも上に出る。板が window／document の捕捉段で
    「外を触った」「Escape」「焦点の囲い込み」を見ていると、! を押しただけで板が閉じたり、
-   欄に文字が打てなかったりする。その捕捉の入口で、これが真なら見送る。 */
+   欄に文字が打てなかったりする。その捕捉の入口で、これが真なら見送る。
+
+   記録を直す板（.bh-edit-back。js/bubble.js の openStepEdit と、設定の同じ形の板）も同じ扱いにする（2026-12-05 Issue #102）。
+   これも body の直下に、詳細・集中画面より上に出る板で、前は板の中を触ると後ろの詳細が「外を触った」として閉じ、
+   集中画面から開くと焦点が引き戻されて打てず、Escape は板ではなく後ろの面を閉じていた。 */
 export function fromFeedback(ev) {
   const t = ev && ev.target;
-  return !!(t && t.closest && t.closest('#fbBtn, #fbDlg'));
+  return !!(t && t.closest && t.closest('#fbBtn, #fbDlg, .bh-edit-back'));
 }
 
 import { createUndoStack } from './undo.js';

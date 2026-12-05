@@ -104,6 +104,9 @@ export function openSeaMap(opts) {
 
   const onKey = ev => {
     if (ev.key !== 'Escape' || fromFeedback(ev)) return;
+    /* 名前の板が上に開いている間は、板のほうが Escape を受ける（2026-12-05 Issue #102）。
+       ここは window の捕捉なので先に走り、前は引きだけが閉じて、名前の板が残っていた */
+    if (document.querySelector('.seamap-sheet-back')) return;
     ev.preventDefault();
     ev.stopPropagation();
     closeSeaMap(true);
@@ -356,6 +359,7 @@ function openSheet(cfg) {
   const onKey = ev => {
     if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); close(); return; }
     if (ev.key === 'Enter' && ev.target === inp) {
+      if (ev.isComposing || ev.keyCode === 229) return;   /* 変換の確定は拾わない（2026-12-05 Issue #102） */
       ev.preventDefault();
       if (cfg.onOk(inp.value) !== false) close();
     }

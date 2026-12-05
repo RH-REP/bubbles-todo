@@ -262,7 +262,10 @@ export async function openEnvelope(b64, keys) {
     return null;
   }
   if (!o || o.v !== VER || !NETWORKS[o.net] || !o.sea || typeof o.sea.id !== 'string' || typeof o.o !== 'string') return null;
-  const key = fromB64(String(o.k || ''));
+  /* 鍵の字が base64 でないと fromB64（atob）が投げる。壊れた封筒は null にする（2026-12-05 Issue #102。
+     投げると、1 通の壊れた封筒で「招待を探す」全体が失敗していた） */
+  let key;
+  try { key = fromB64(String(o.k || '')); } catch (e) { return null; }
   if (key.length !== 32 || !(Number(o.g) >= 1)) return null;
   const kh = toB64((await sha256(key)).subarray(0, 16));
   if (kh !== o.kh) return null;
@@ -364,7 +367,8 @@ export async function openInvite(b64, box, now = Date.now()) {
   } catch (e) { return null; }
   if (!o || o.v !== VER || !NETWORKS[o.net] || !o.sea || typeof o.sea.id !== 'string' || typeof o.o !== 'string') return null;
   if (!(Number(o.exp) >= now)) return null;
-  const key = fromB64(String(o.k || ''));
+  let key;
+  try { key = fromB64(String(o.k || '')); } catch (e) { return null; }   /* 壊れた鍵の字は「開けない」にする */
   if (key.length !== 32 || !(Number(o.g) >= 1)) return null;
   if (toB64((await sha256(key)).subarray(0, 16)) !== o.kh) return null;
   if (!(await verifyBy(o.o, invSigText(o, box.address), String(o.s || '')))) return null;

@@ -333,6 +333,10 @@ async function syncOnce() {
     if (!sameStamps(merged.stamps, local.stamps)) store.applyState(merged);
     const mine = store.exportState();
     if (remote && sameStamps(mine.stamps, remote.stamps)) { writeBase(mine.doc); return; }   /* もう同じ */
+    /* 見るだけ（viewer）の海は送らない（PUT は 403。2026-12-05 Issue #102）。画面からは書けないが、
+       日の切り替え・長期保留の戻りは読むだけでも走るので、手元の印だけ新しくなるのはふつうに起きる。
+       そのたびに 403 で「つながっていない」になり、やり直しを続けていた */
+    if (viewerLock()) return;
 
     const put = await call('PUT', { base: version, data: Object.assign({}, extras, mine) });
     if (put.status === 200) { writeBase(mine.doc); return; }

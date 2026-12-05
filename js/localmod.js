@@ -317,7 +317,8 @@ function replaceIn(root) {
       if (rec && raw === rec.set) base = rec.base;
       const key = base.trim();
       const to = key ? map.get(key) : undefined;
-      const next = to ? base.replace(key, to) : base;
+      /* 置き換える字は関数で渡す（字のままだと、中の「$&」「$1」などが置き換えの記号として読まれる。2026-12-05 Issue #102） */
+      const next = to ? base.replace(key, () => to) : base;
       if (next !== raw) t.nodeValue = next;
       if (to) shown.set(t, { base, set: next });
       else shown.delete(t);

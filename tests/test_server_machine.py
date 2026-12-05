@@ -165,6 +165,9 @@ class MachineKeyTest(unittest.TestCase):
         self.assertFalse((self.dir / 'share' / 'state.json').exists())
         # ほかの API（海の一覧・出る）には効かない
         self.assertEqual(self.req('POST', '/api/spaces', key, {'spaces': []})[0], 401)
+        # 押して取るバックアップ（端末の控え）にも効かない（2026-12-05 Issue #102）
+        self.assertEqual(self.req('GET', '/api/snapshots', key), (403, {'error': 'forbidden'}))
+        self.assertEqual(self.req('POST', '/api/snapshots', key, {'payload': {'boxes': {}}})[0], 403)
         # 出る API はいつも 200（通行証が無くても）。機械の鍵には触れない
         self.req('POST', '/api/passkey/logout', key, {})
         self.assertEqual(self.req('POST', '/api/passkey/register/options', key, {'invite': 'x'})[0], 401)

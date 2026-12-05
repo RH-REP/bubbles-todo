@@ -154,6 +154,10 @@ def parse_cose_key(cose: bytes):
         n_i, e_i = int.from_bytes(n, 'big'), int.from_bytes(e, 'big')
         if n_i.bit_length() < 2048 or e_i < 3 or e_i % 2 == 0:
             raise VerifyError('RS256 の鍵が弱い')
+        # 上も決める（2026-12-05 Issue #102）。確かめは pow(s, e, n) なので、桁の多すぎる鍵を登録されると、
+        # その鍵で入ろうとするたびに計算でサーバー全体が止まる。本物の認証器の鍵は 2048〜4096 ビット・e は 65537
+        if n_i.bit_length() > 8192 or e_i.bit_length() > 32:
+            raise VerifyError('RS256 の鍵が大きすぎる')
         return alg, (n_i, e_i)
     raise VerifyError('対応していない鍵の種類')
 

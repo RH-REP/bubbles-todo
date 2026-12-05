@@ -337,7 +337,13 @@ export function mergeState3(base, a, b) {
     if (!sa[1] || !sb[1]) return;               /* 片方が消した → 新しいほうのまま */
     const va = ra.get(k), vb = rb.get(k), v0 = rbase.get(k);
     const ja = JSON.stringify(va), jb = JSON.stringify(vb), j0 = JSON.stringify(v0);
-    if (ja === jb || ja === j0 || jb === j0) return;   /* 片方しか変えていない → 新しいほうで正しい */
+    /* 同じなら何もしない。片方しか変えていないときも下へ進む（2026-12-05 Issue #102）。
+       前はここで「片方しか変えていない → 新しいほうで正しい」として抜けていたが、変えて元に戻した todo
+       （消して「元に戻す」・印を付けて外す など）は中身が base と同じまま印だけ新しくなるので、
+       「変えていないほう」が勝って、もう片方（秘書など）の書き換えを丸ごと戻していた。
+       下の mergeTodo3 は「勝ったほうが変えていない → 変えたほうの値」を取る。変えたほうが勝っていれば
+       結果は cur と同じで、印も変わらない */
+    if (ja === jb) return;
     const w = pick(sa, va, sb, vb);
     const merged = keepFirstSpan(k, mergeTodo3(v0, w === 'a' ? va : vb, w === 'a' ? vb : va), va, vb);
     if (JSON.stringify(merged) === JSON.stringify(cur)) return;

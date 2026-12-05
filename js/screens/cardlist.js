@@ -35,6 +35,7 @@ import {
 } from '../bubble.js';
 import { playComplete, playSfx } from '../sound.js';
 import { makeComposeOpts } from '../composeopts.js';   /* 書くときに選べる項目（Issue #99） */
+import { dropDay } from './today.js';                  /* 今日のタブへ落としたときの日（今日の画面が映している日。海の画面と同じ） */
 
 /* この画面が触る「軸」。きっかけならアンカー、すきまなら枠。
    ここを通さずに store のアンカー関数を直に呼ばないこと——呼んだ瞬間に
@@ -135,28 +136,15 @@ function nameOf(id) {
 
 /* --- plan 系の窓口（setPlan / isPlan / planUnsorted）---
    「この画面に属する」を持つのは store で、未分類の中身は store.planUnsorted()。
-   typeof を見ているのは、この画面だけ先に配られたときに落とさないため。
-   黙って空にはせず、一度だけコンソールに出す（空の未分類は正常な状態と
-   見分けがつかないので、無言で握り潰さない）。 */
-let warnedPlan = false;
-function warnPlan(name) {
-  if (warnedPlan) return;
-  warnedPlan = true;
-  console.warn('[plan] store.' + name + ' がまだ無い。未分類の枠は空のまま出る');
-}
+   （前は store に口が無いときの警告を持っていたが、return の後ろにあって走らない行だったので外した。2026-12-05 Issue #102） */
 function planUnsorted() {
   return A.unsorted();
-  warnPlan('planUnsorted');
-  return [];
 }
 function setPlan(id, on) {
   return A.setHere(id, on);
-  warnPlan('setPlan');
-  return false;
 }
 function isPlan(id) {
   return !!A.isHere(id);
-  return false;
 }
 
 /* 着手は「どのきっかけで」まで含めて記録する。未分類ではアンカー無し（null）として付く */
@@ -555,24 +543,38 @@ function dropToTab(todo, tabId) {
     });
     return;
   }
+  /* 下の 3 つは海の画面（sea.js の dropToTab）と同じ決まりにそろえた（2026-12-05 Issue #102）。
+     ・今日のタブの落とし先は「今日の画面がいま映している日」（タブの字が 12/6 のときは 12/6。過ぎた日には足さない）
+     ・もう入っているときは、そう言うだけ。前は「入れた」と出て、［元に戻す］が前からあった所属を外していた
+       （すきまは枠ごと消えていた） */
   if (tabId === 'today') {
-    store.setToday(id, true);
-    toast('「' + todo.text + '」を今日にも入れた', {
-      label: '元に戻す', on: () => { store.setToday(id, false); },
+    const key = typeof store.setDay === 'function' ? dropDay() : store.todayKey();
+    if (!key) { toast('過ぎた日には追加できない'); return; }
+    const word = key === store.todayKey() ? '今日' : (Number(key.slice(5, 7)) + '/' + Number(key.slice(8, 10)));
+    if (typeof store.setDay !== 'function') {
+      if (!store.setToday(id, true)) { toast('「' + todo.text + '」はもう今日にある'); return; }
+      toast('「' + todo.text + '」を今日にも入れた', {
+        label: '元に戻す', on: () => { store.setToday(id, false); },
+      });
+      return;
+    }
+    if (!store.setDay(id, key, true)) { toast('「' + todo.text + '」はもう' + word + 'にある'); return; }
+    toast('「' + todo.text + '」を' + word + 'にも入れた', {
+      label: '元に戻す', on: () => { store.setDay(id, key, false); },
     });
     return;
   }
   /* いま居る画面のタブへ落としても、何も足さない（もう居るので） */
   if (tabId === CFG.id) return;
   if (tabId === 'gap' && typeof store.setGap === 'function') {
-    store.setGap(id, true);
+    if (!store.setGap(id, true)) { toast('「' + todo.text + '」はもうすきま時間にある'); return; }
     toast('「' + todo.text + '」をすきま時間にも入れた', {
       label: '元に戻す', on: () => { store.setGap(id, false); },
     });
     return;
   }
   if (tabId === 'plan' && typeof store.setPlan === 'function') {
-    store.setPlan(id, true);
+    if (!store.setPlan(id, true)) { toast('「' + todo.text + '」はもうきっかけにある'); return; }
     toast('「' + todo.text + '」をきっかけにも入れた', {
       label: '元に戻す', on: () => { store.setPlan(id, false); },
     });
@@ -830,6 +832,11 @@ function removeAnchor(a, index) {
   const ids = items.map(t => t.id);
   const name = a.name;
   const total = A.list().length;
+  /* 元に戻すための控え（2026-12-05 Issue #102）。
+     ・位置は store の並びで覚える。index は画面に出ている並びの番号なので、隠れているカード・今日だけのカードがあるとずれる
+     ・日にち（第2火曜など）も覚える。足し直したカードは日にち無し＝毎日で作られるため */
+  const at = A.list().findIndex(x => x.id === a.id);
+  const sched = (CFG.schedule && typeof store.anchorSchedule === 'function') ? store.anchorSchedule(a.id) : null;
   if (!A.remove(a.id)) return;
 
   if (!ids.length) { toast('「' + name + '」を消した'); render(); return; }
@@ -839,9 +846,10 @@ function removeAnchor(a, index) {
     on: () => {
       const na = A.add(name);
       if (!na) { toast('戻せなかった'); return; }
+      if (sched && typeof store.setAnchorSchedule === 'function') store.setAnchorSchedule(na.id, sched);
       ids.forEach(tid => A.setMember(tid, na.id, true));
       /* 追加は末尾に付くので、元の位置まで押し上げる */
-      for (let i = total - 1; i > index; i--) A.move(na.id, -1);
+      for (let i = total - 1; i > (at >= 0 ? at : index); i--) A.move(na.id, -1);
     },
   }, 6000);
   render();
@@ -1534,7 +1542,10 @@ function makeAnchorFrame(a, index, total, special) {
     inp.setAttribute('aria-label', CFG.word + 'の名前');
     inp.addEventListener('pointerdown', ev => ev.stopPropagation());
     inp.addEventListener('keydown', ev => {
-      if (ev.key === 'Enter') { ev.preventDefault(); commitRename(a.id, inp.value); }
+      if (ev.key === 'Enter') {
+        if (ev.isComposing || ev.keyCode === 229) return;   /* 変換の確定は拾わない */
+        ev.preventDefault(); commitRename(a.id, inp.value);
+      }
       else if (ev.key === 'Escape') { ev.preventDefault(); renaming = null; wantFocus = 'amenu:' + a.id; render(); }
     });
     inp.addEventListener('blur', () => {
@@ -1631,6 +1642,7 @@ function makeComposer() {
       return;
     }
     if (ev.key !== 'Enter') return;
+    if (ev.isComposing || ev.keyCode === 229) return;   /* 変換の確定は拾わない（海の書く欄と同じ。2026-12-05 Issue #102） */
     ev.preventDefault();
     const text = inp.value.trim();
     const target = composerAnchor;
@@ -1859,6 +1871,7 @@ return {
         return;
       }
       if (ev.key !== 'Enter') return;
+      if (ev.isComposing || ev.keyCode === 229) return;   /* 変換の確定は拾わない */
       ev.preventDefault();
       const v = addInput.value.trim();
       if (!v) {
@@ -1912,7 +1925,16 @@ return {
     layout();           /* ここで初めてペインに幅が入る（契約 §14） */
   },
 
+  /* 戻る（Android の戻るボタン・ブラウザの戻る。js/app.js の handleBack が呼ぶ）。2026-12-05 Issue #102。
+     前はこの画面に受け口が無く、「日にちを決める」の板を開いたまま戻ると、板を残して後ろの画面だけが海へ切り替わっていた */
+  onBack() {
+    if (schedPop) { closeSchedule(true); return true; }
+    if (menuPop) { closeAnchorMenu(); return true; }
+    return false;
+  },
+
   onHide() {
+    closeSchedule(false);   /* 板は面の外（document.body）にあるので、画面を離れるときに畳む */
     closeAnchorMenu();
     endReorder();
     /* 書きかけを持ったまま画面を離れさせない */

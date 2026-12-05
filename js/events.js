@@ -159,6 +159,10 @@ export function normalizeRoutes(raw, today) {
   const rows = (Array.isArray(raw) ? raw : []).map(r => {
     if (!r || typeof r !== 'object') return null;
     const d0 = String(r.date || '').trim();
+    /* もう終わったルートは入れない。始まりを今日にすると end < date になり、normalizeEvents が end を落として
+       「常設のルート」として残してしまう（2026-12-05 Issue #102） */
+    const e0 = String(r.end || '').trim();
+    if (validDay(e0) && e0 < today) return null;
     return Object.assign({}, r, { date: validDay(d0) && d0 > today ? d0 : today, topic: 'route' });
   }).filter(Boolean);
   return normalizeEvents(rows, today);

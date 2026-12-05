@@ -1210,7 +1210,8 @@ function buildCenterPanel(id, ariaLabel, onStart, actions, runAction, info) {
       const by = [];
       if (w0.added_by) by.push('追加した: ' + (ask(a, 'userName', w0.added_by) || '?'));
       if (w0.done_by) by.push('終えた: ' + (ask(a, 'userName', w0.done_by) || '?'));
-      if (by.length) box.appendChild(el('span', 'bc-who-by', by.join('・')));
+      /* el の第3引数は innerHTML。仲間の名前はサーバーから届く文字なので、HTML にしない（2026-12-05 Issue #102） */
+      if (by.length) { const sp = el('span', 'bc-who-by'); sp.textContent = by.join('・'); box.appendChild(sp); }
       fields.appendChild(box);
       saveWho = () => {
         if (!sel.disabled && sel.value !== (w0.assignee || '')) ask(a, 'setAssignee', id, sel.value || null);
@@ -3127,6 +3128,10 @@ function buildCenterPanel(id, ariaLabel, onStart, actions, runAction, info) {
       if (kind === 'ask') {
         let made = 0;
         let placed = '';
+        /* 本文を先に入れる（2026-12-05 Issue #102）。下の setDay は保存と描き直しがその場で走り、
+           日に置いた泡が今の海の面から外れると、この詳細は畳まれて、そのとき欄の中身を書く。
+           後から入れると、畳まれたあとの欄に入るだけで、追加した文が残らなかった */
+        putText(proposal.text);
         preOpts.querySelectorAll('input[type=checkbox]').forEach(cb => {
           if (!cb.checked) return;
           if (cb.dataset.day) {
@@ -3139,7 +3144,6 @@ function buildCenterPanel(id, ariaLabel, onStart, actions, runAction, info) {
             if (nid) { madeIds.push(nid); made++; }
           }
         });
-        putText(proposal.text);
         said.textContent = '本文の終わりに追加した' + (placed ? '。' + mdOf(placed) + 'に置いた' : '')
           + (made ? '。関連 TODO を ' + made + ' 件作った' : '') + '。閉じると残る。';
         askIn.value = '';
@@ -3775,7 +3779,10 @@ function openStepEdit(step, onEdit) {
   function close() { back.remove(); }
 
   back.appendChild(box);
-  (document.getElementById('drag-layer') || document.body).appendChild(back);
+  /* body に置く（2026-12-05 Issue #102。設定の同じ形の板と同じ）。前は掴む層（#drag-layer。重なりの順 60 の囲い）に置いていたので、
+     集中画面（90）から開くと板がその下に隠れていた。板の中の操作を、後ろの詳細・集中画面が「外を触った」「Escape」
+     「焦点が外へ出た」と受け取らないようにする見送りは、js/ui.js の fromFeedback に入れてある */
+  document.body.appendChild(back);
   didIn.focus({ preventScroll: true });
 }
 
@@ -4114,6 +4121,8 @@ export function attachGestures(node, handlers = {}) {
        （端末のキーボードが出るときに resize が飛ぶ。打っている途中で閉じたら事故） */
     const onAway = () => {
       if (center && center.panel && center.panel.isTyping()) return;
+      /* 記録を直す板に打っている間も戻さない（キーボードが出て画面の大きさが変わる。2026-12-05 Issue #102） */
+      if (document.querySelector('.bh-edit-back')) return;
       /* 同期・読み込みの途中は閉じない（パスキーの画面・合言葉の欄・確かめの窓で、スマホは画面の大きさが変わる。Issue #68） */
       if (holdOpen > 0) return;
       cancelCenter();
@@ -4153,6 +4162,11 @@ export function attachGestures(node, handlers = {}) {
     ev.preventDefault();
 
     const startX = ev.clientX, startY = ev.clientY;
+    /* 押した指だけを追う（2026-12-05 Issue #102）。前は window に来たどの指の動き・離しも拾っていたので、
+       泡を押したまま 2 本目の指が触ると、泡がその指へ跳び、その指を離した所で落ちていた。
+       番号の無い（合成の）イベントは今までどおり通す */
+    const pid = ev.pointerId;
+    const otherFinger = e => pid != null && e && e.pointerId != null && e.pointerId !== pid;
     const rect = node.getBoundingClientRect();
     const grabDX = startX - rect.left, grabDY = startY - rect.top;
     let moved = false, dragging = false, done = false;
@@ -4196,6 +4210,7 @@ export function attachGestures(node, handlers = {}) {
     }
 
     function onMove(e) {
+      if (otherFinger(e)) return;
       const dx = e.clientX - startX, dy = e.clientY - startY;
       const now = e.timeStamp || performance.now();
       track.push({ x: e.clientX, y: e.clientY, t: now });
@@ -4217,7 +4232,7 @@ export function attachGestures(node, handlers = {}) {
     }
 
     function onUp(e) {
-      if (done) return;
+      if (done || otherFinger(e)) return;
       done = true; cleanup();
 
       if (!moved) {                                  /* タップ */
@@ -4307,6 +4322,10 @@ export function attachGestures(node, handlers = {}) {
     centerFns.delete(node);
     /* 畳むときは必ず元の場所へ返す。物理側へ座標を投げ返しても受け手が居ない */
     cancelCenter(true, true);
+    /* 掴んで動かしている最中に畳まれた（サーバーと合わせて泡が消えた・面が描き直された）ときは、ここで元の場所へ返す
+       （2026-12-05 Issue #102）。返さないと、指を離したときに、もう配線の無い泡が面へ戻されるか、掴む層に残り続ける。
+       呼ぶ側はこのあと泡を外す・面を作り直すので、返した泡はそこで片づく */
+    if (taken) giveBack();
     node.removeEventListener('pointerdown', onDown);
     node.removeEventListener('keydown', onKey);
     node.removeEventListener('contextmenu', onCtx);

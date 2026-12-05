@@ -5,7 +5,7 @@
                   前に別の利用者がこの端末でログインしていたら、合わせずに聞く
    logoutFlow  … 個人の写しを残すか消すかを聞いて（既定は残す）、ログアウトする */
 import { ensureServer, loginPlan, applyLogin, replacePersonal, logoutPersonal } from './oneserver.js';
-import { regionConf, isPersonal } from './regions.js';
+import { regionConf, personalId } from './regions.js';
 import { store } from './store.js';
 import { sync } from './sync.js';
 import { logoutPasskey } from './passkey.js';
@@ -75,7 +75,10 @@ export async function finishLogin(url, out) {
     }
     replacePersonal(uid);
     /* 開いている個人の記録（メモリの中）も空にする。残すと、このあと始まる同期が前の人の泡を新しい人の個人へ送ってしまう */
-    if (isPersonal(store.space())) store.applyState({ doc: {}, stamps: {} });
+    /* 空にするのは、控えに移した「このサーバーの個人」を開いているときだけ（2026-12-05 Issue #102）。
+       前は個人ならどれでも（「個人（この端末だけ）」を開いていても）空にしていた。そちらは控えに移しておらず、
+       サーバーにも無い記録なので、空にするとどこにも残らなかった */
+    if (store.space() === personalId(r.id)) store.applyState({ doc: {}, stamps: {} });
   }
   const n = applyLogin(uid, plan);
   if (!sync.usePasskeySessionRegion(r.id, url, out)) throw new Error('ログインを覚えられなかった');

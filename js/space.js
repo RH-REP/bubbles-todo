@@ -65,6 +65,14 @@ function paintColor() {
 }
 paintColor();
 
+/* 海を消したとき、記録の箱のほかに端末に残るもの（2026-12-05 Issue #102）。
+   最後にサーバーと一致していた todo の写し（sync.js の base）は泡の中身を丸ごと持つので、消さないと消した海の中身が端末に残り続ける */
+function dropSeaLeftovers(id) {
+  ['bubble_todo_sync_seen_', 'bubble_todo_sync_base_', 'bubble_todo_notes_seen_'].forEach(head => {
+    try { localStorage.removeItem(head + id); } catch (e) { /* 消せなくても一覧からは外れている */ }
+  });
+}
+
 function hhmm(ms) {
   const d = new Date(ms);
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
@@ -299,7 +307,7 @@ function openSheet(sea, opts = {}) {
         seaOp('remove', { sea: sea.id }).then(() => {
           setSeaRegion(sea.id, 'local');
           removeSea(sea.id);
-          try { localStorage.removeItem(boxKey(sea.id)); if (sea.id === SPACE) localStorage.setItem(SPACE_KEY, personalId(own)); } catch (e) { /* 一覧からは外れている */ }
+          try { localStorage.removeItem(boxKey(sea.id)); dropSeaLeftovers(sea.id); if (sea.id === SPACE) localStorage.setItem(SPACE_KEY, personalId(own)); } catch (e) { /* 一覧からは外れている */ }
           location.reload();
         }).catch(err => { del.disabled = false; toast((err && err.message) || '消せなかった'); });
         return;
@@ -307,7 +315,7 @@ function openSheet(sea, opts = {}) {
       removeSea(sea.id);
       try {
         localStorage.removeItem(boxKey(sea.id));
-        localStorage.removeItem('bubble_todo_sync_seen_' + sea.id);
+        dropSeaLeftovers(sea.id);
         /* 開いている海を消したときだけ、その海域の個人へ戻る */
         if (sea.id === SPACE) localStorage.setItem(SPACE_KEY, personalId(own));
       } catch (e) { /* 消せなくても一覧からは外れている */ }
@@ -464,7 +472,8 @@ function paint() {
   stateEl.classList.toggle('is-off', st.state === 'error' || st.state === 'outdated');
   /* 言葉は 2026-11-17 Issue #79 の返事で「合わせた」→「やりとり済み」などにした（設定の「サーバーとやりとりした」とそろえる。
      「同期」は共有の海の［🔑 同期］だけに使う）。まだ送っていない泡の数（つながったら送る）は 2026-11-19 の版から */
-  const n = typeof sync.pending === 'function' ? sync.pending() : 0;
+  /* 数えるのは出すときだけ（pending は記録を丸ごと写して数える。やりとり済みのときは出さないので数えない。2026-12-05 Issue #102） */
+  const n = (st.state !== 'ok' && typeof sync.pending === 'function') ? sync.pending() : 0;
   const unsent = n > 0 && st.state !== 'ok' ? '未送信 ' + n : '';
   if (st.state === 'ok') stateText('やりとり済み', hhmm(st.at));
   else if (st.state === 'outdated') stateText(unsent || 'やりとりを止めた（app が古い）', seen ? hhmm(seen) + ' に見たもの' : 'まだ見ていない');

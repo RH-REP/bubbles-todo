@@ -1821,7 +1821,10 @@ function importIntoDevice(p, opts = {}) {
         + 'キャンセルなら、この端末だけの海に入れる（サーバーへは送らない）。')) {
       locals.forEach(k => { map[k] = here.id; });
     }
-    const r = remapPayload(p, map);
+    /* 個人が同じ先に重なったら記録を重ねる（上の「この端末だけの海に入れる」と同じ。2026-12-05 Issue #102）。
+       前は渡していなかったので、ファイルに個人が 2 つ（サーバーの個人と、この端末だけの個人）あって同じ先へ入るとき、
+       後のものだけが残り、片方の個人が読み込まれなかった */
+    const r = remapPayload(p, map, undefined, mergeBox);
     const n = mergeBoxes({ seas: r.seas, boxes: r.boxes }, combine);
     return { n, map, added };
   }
@@ -4863,7 +4866,8 @@ function localModBox() {
     } catch (e) { err = (e && e.message) || '届かなかった'; }
     busy = false; send.disabled = false;
     out.textContent = '';
-    if (err) { out.appendChild(el('p', 'note', 'AI に届かなかった: ' + err)); return; }
+    /* 失敗の文には AI の会社の返した字が入る。これも innerHTML には入れない（2026-12-05 Issue #102） */
+    if (err) { const p = el('p', 'note'); p.textContent = 'AI に届かなかった: ' + err; out.appendChild(p); return; }
     if (r.reply) out.appendChild(textEl('p', 'note', 'AI: ' + r.reply));   /* AI の文。innerHTML には入れない */
     if (r.why) out.appendChild(textEl('p', 'note', 'AI の CSS は当てられない形だった（' + r.why + '）。言い方を変えて頼み直してください。'));
     if (!r.css && !r.texts.length) {
@@ -5550,7 +5554,7 @@ function prefsBox(onRender) {
     } catch (e) { err = (e && e.message) || '届かなかった'; }
     busy = false; send.disabled = false;
     out.textContent = '';
-    if (err) { out.appendChild(el('p', 'note', 'AI に届かなかった: ' + err)); return; }
+    if (err) { const p = el('p', 'note'); p.textContent = 'AI に届かなかった: ' + err; out.appendChild(p); return; }   /* 失敗の文も innerHTML には入れない */
     const { next, applied, ignored } = applyChanges(cur, r.changes);
     if (r.reply) { const p = el('p', 'note'); p.textContent = 'AI: ' + r.reply; out.appendChild(p); }   /* AI の文。innerHTML には入れない */
     if (!applied.length) {

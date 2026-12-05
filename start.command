@@ -20,7 +20,15 @@ for cand in "$HOME/.pyenv/versions/3.11.8/bin/python3" "$(command -v python3 2>/
   if [[ -n "$cand" && -x "$cand" ]]; then PYTHON="$cand"; break; fi
 done
 if [[ -z "$PYTHON" ]]; then echo "python3 が見つかりませんでした。"; read; exit 1; fi
+WANT_PORT="$PORT"
 while command -v lsof >/dev/null 2>&1 && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; do PORT=$((PORT + 1)); done
+# ポートが変わると URL が変わり、ブラウザの保存場所（localStorage）が別になる＝前の記録が見えない。黙って移らずに知らせる（2026-12-05 Issue #102。README「既知の不具合」）
+if [[ "$PORT" != "$WANT_PORT" ]]; then
+  echo "注意: ポート $WANT_PORT は使用中なので、$PORT で起動します。"
+  echo "      URL が変わると、ブラウザの中の記録（localStorage）は別の置き場になり、前の記録が見えないことがあります。"
+  echo "      先に動いている Bubbles（http://${HOST}:${WANT_PORT}/）を使うか、そちらを止めてから開き直してください。"
+  echo
+fi
 URL="http://${HOST}:${PORT}/"
 echo "Bubbles (bubble_todo)"; echo "  コード: $APP_DIR"; echo "  データ: $USE_DIR/data/state.json（合言葉: $USE_DIR/data/token.txt）"; echo "  URL:    $URL"
 echo "止める: このウィンドウで Ctrl+C"; echo
