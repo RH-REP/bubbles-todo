@@ -6,6 +6,7 @@
 
    ■ 繋いだとき
      1. GET  <住所>/api/data           … サーバーの記録と版（version）を取る
+                                         （前に取った答えと同じなら、短い返事だけが返る。下の getData。2026-12-09 Issue #104）
      2. 手元の記録と合わせる（merge.js。記録ごとに新しいほうが残る。
         ただし手元とサーバーの両方が変えた todo は、最後に一致していたとき（base）と比べて欄ごとに合わせる。mergeState3）
         手元が変わるなら store に入れる（画面が描き直る）
@@ -254,7 +255,37 @@ async function call(method, body, path = '/api/data', auth = key()) {
   });
   let json = null;
   try { json = await res.json(); } catch (e) { /* 中身が無い応答 */ }
-  return { status: res.status, json };
+  /* 答えの札（GET /api/data だけ。前の版のサーバーは付けない） */
+  let tag = null;
+  try { tag = (res.headers && typeof res.headers.get === 'function') ? res.headers.get('X-Bubbles-Tag') : null; } catch (e) { /* 読めなければ無いものとする */ }
+  return { status: res.status, json, tag };
+}
+
+/* サーバーの記録を取る。変わっていなければ、丸ごと送り直させない（2026-12-09 Issue #104）。
+   サーバーは答えに札（X-Bubbles-Tag。答えの本文の sha256）を付ける。前の答えを札と一緒にこのタブの中だけに覚え
+   （localStorage には入れない）、次は ?have=<札> で言う。今の答えが同じなら {"same": true} だけが返るので、
+   覚えた答えをそのまま使う——丸ごと受け取ったときと、あとの手順（合わせる・PUT）は 1 つも変わらない。
+   覚えるのは受け取った直後の文字（あとの手順が中身を書き換えても、覚えは変わらない）。
+   札を付けないサーバー（前の版）には ?have を送らず、今までどおり丸ごと取る */
+let held = null;   /* { who, tag, text } */
+async function getData() {
+  const who = conf.url + '\n' + key();
+  const mine = (held && held.who === who) ? held : null;
+  const got = await call('GET', null, '/api/data' + (mine ? '?have=' + encodeURIComponent(mine.tag) : ''));
+  if (got.status !== 200 || !got.json) return got;
+  if (got.json.same === true) {
+    if (mine && got.tag === mine.tag) {
+      try { return { status: 200, json: JSON.parse(mine.text), tag: mine.tag }; } catch (e) { /* 覚えが読めない。下で取り直す */ }
+    }
+    held = null;
+    if (!mine) return { status: 200, json: null, tag: null };   /* ?have を言っていないのに same。読めない応答として扱う */
+    return getData();   /* 覚えと合わない。?have 無しで丸ごと取り直す（held が無いので 1 回で終わる） */
+  }
+  held = null;
+  if (typeof got.tag === 'string' && /^[0-9a-f]{16,64}$/.test(got.tag)) {
+    try { held = { who, tag: got.tag, text: JSON.stringify(got.json) }; } catch (e) { held = null; }
+  }
+  return got;
 }
 
 /* 古い版だと断られた。syncNow が状態 'outdated' にする */
@@ -282,7 +313,7 @@ function userOf(out) {
 /* 1回合わせる。食い違い（409）なら3回までやり直す */
 async function syncOnce() {
   for (let tries = 0; tries < 3; tries++) {
-    const got = await call('GET');
+    const got = await getData();
     if (got.status === 401) throw new Error(conf.session ? 'パスキーで入り直す（ログインの期限が切れたか、取り消された）' : 'パスワードが違う');
     /* 2026-11-18: 仲間でない海は 403（招かれていないか、外された） */
     if (got.status === 403) throw new Error('この海の仲間ではない（招かれていないか、外された）');

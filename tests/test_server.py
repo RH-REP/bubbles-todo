@@ -89,6 +89,35 @@ class ServerTest(unittest.TestCase):
         code, body = self.req('GET', '/api/data')
         self.assertEqual(json.loads(body)['data'], doc)
 
+    def test_get_with_same_tag_sends_no_body(self):
+        """答えの札（X-Bubbles-Tag）と同じ札を ?have で言うと、本文の代わりに {"same": true} だけが返る。
+        記録が変わると札が変わり、丸ごと返る。?have の無い要求は今までどおり（2026-12-09 Issue #104）"""
+        def get(path, token=TOKEN):
+            r = urllib.request.Request(self.base + path)
+            r.add_header('Authorization', 'Bearer ' + token)
+            with urllib.request.urlopen(r) as res:
+                return res.headers.get('X-Bubbles-Tag'), json.loads(res.read())
+        doc = {'doc': {'todos': [{'id': 'a', 'text': '架空'}]}, 'stamps': {'todo:a': [5, 1]}}
+        self.assertEqual(self.req('PUT', '/api/data', {'base': 0, 'data': doc})[0], 200)
+        tag, full = get('/api/data')
+        self.assertRegex(tag, r'^[0-9a-f]{32}$')
+        self.assertEqual(full, {'space': 'me', 'version': 1, 'data': doc, 'minSchema': 1})
+        # 同じ札: 本文は送らない。札は同じまま
+        self.assertEqual(get('/api/data?have=' + tag), (tag, {'same': True}))
+        # 違う札・空の札・札なし: 丸ごと
+        self.assertEqual(get('/api/data?have=' + '0' * 32), (tag, full))
+        self.assertEqual(get('/api/data?have='), (tag, full))
+        self.assertEqual(get('/api/data'), (tag, full))
+        # 記録が変わると札が変わり、前の札では丸ごと返る
+        doc2 = {'doc': {'todos': [{'id': 'a', 'text': '架空 2'}]}, 'stamps': {'todo:a': [6, 1]}}
+        self.assertEqual(self.req('PUT', '/api/data', {'base': 1, 'data': doc2})[0], 200)
+        tag2, full2 = get('/api/data?have=' + tag)
+        self.assertNotEqual(tag2, tag)
+        self.assertEqual(full2['data'], doc2)
+        # 札は置き場ごと: 個人の札を共有の鍵で言っても、共有の答えが丸ごと返る
+        _, other = get('/api/data?have=' + tag2, token=SHARE)
+        self.assertEqual(other['space'], 'share')
+
     def test_backup_kept_on_overwrite(self):
         self.req('PUT', '/api/data', {'base': 0, 'data': {'doc': {'n': 1}}})
         self.req('PUT', '/api/data', {'base': 1, 'data': {'doc': {'n': 2}}})

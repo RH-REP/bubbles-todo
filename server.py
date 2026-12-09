@@ -38,6 +38,10 @@ API:
     GET /api/data            → {"space": "me"|"share", "version": n, "data": {...} | null, "minSchema": n}
                                space はその合言葉の置き場（端末が取り違えに気づくため）
                                minSchema は受け付ける最も古い記録の形の版（下の「記録の形の版」）。GET は版で断らない
+                               答えには頭書き X-Bubbles-Tag（答えの本文の sha256 の頭 32 桁）を付ける。
+                               端末が前の答えの札を ?have=<札> で言い、今の答えと同じなら、本文の代わりに
+                               {"same": true} だけを返す（2026-12-09 Issue #104。20 秒ごとの見に行きで記録を丸ごと送り直さない。
+                               ?have の無い要求（前の版の端末・gantt・diary・機械の鍵）には、今までどおり丸ごと返す）
     POST /api/spaces         ← {"spaces": [{id, name, color, at, alive}, ...]}
                              → {"spaces": [...], "access": [...]}  海の一覧。パスキーの形では書き換えず、入れる海と入れる置き場だけを返す（海の管理は VM の sea-add など）。合言葉の形で自分の合言葉なら合わせて全部を返し、
                                招かれた鍵なら書き換えず、入れる海のぶんだけ返す
@@ -781,6 +785,8 @@ def make_handler(spaces, cfg: Config = None):
             if origin and origin in cfg.allow_origins:
                 self.send_header('Access-Control-Allow-Origin', origin)
                 self.send_header('Vary', 'Origin')
+                # よそのオリジンの端末（Android 版）にも答えの札を読ませる（Issue #104）
+                self.send_header('Access-Control-Expose-Headers', 'X-Bubbles-Tag')
             for k, v in (extra or {}).items():
                 self.send_header(k, v)
             self.end_headers()
@@ -1417,7 +1423,14 @@ def make_handler(spaces, cfg: Config = None):
                     out['role'] = (info.get('roles') or {}).get(sp[0])
                     if sp[0] == 'me':
                         out['person'] = info.get('person')
-                return self.send_json(200, out)
+                # 答えの札（2026-12-09 Issue #104）。本文そのものの sha256 なので、札が同じ＝この鍵への答えが 1 字も違わない
+                # （版・中身・minSchema・役割・誰の個人かのどれが変わっても札が変わる）。端末が持っている札と同じなら本文を送らない
+                body = json.dumps(out, ensure_ascii=False).encode('utf-8')
+                tag = hashlib.sha256(body).hexdigest()[:32]
+                have = parse_qs(self.path.partition('?')[2]).get('have', [''])[0]
+                if have and have == tag:
+                    body = b'{"same": true}'
+                return self.send(200, body, extra={'X-Bubbles-Tag': tag})
             if path == '/api/snapshots' or path.startswith('/api/snapshots/'):
                 return self.snapshots_get(path)
             if path.startswith('/api/'):

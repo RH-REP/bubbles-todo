@@ -550,6 +550,7 @@ ES モジュールが強くキャッシュされるので `Cache-Control: no-sto
 ```bash
 node tests/store.test.mjs
 node tests/sync.test.mjs
+node tests/sync-have.test.mjs               # 変わっていない記録を丸ごと取り直さない（2026-12-09 Issue #104）
 node tests/shared-fields.test.mjs
 node tests/span-sea.test.mjs
 node tests/folderbackup.test.mjs
@@ -657,6 +658,17 @@ bash tests/server-setup.test.sh
 - **書くのは盤を閉じるとき**: やる日と同じく、期間・くりかえしも下書きにして閉じるときに書く（いま書くと泡が今日・長期保留の海へ移り、盤が閉じる）。順は 期間 → くりかえし → やる日
 - 設定 `boardShow` に `repeat`（くりかえし。既定で出す）。`boardShowV` 4。版 3 の値はそのまま読み、期間を出していればくりかえしも出す
 - テスト: `tests/repeat.test.mjs`（7 件）、`tests/store.test.mjs`（くりかえし 6 件を足した）、`node tests/e2e-board.mjs`（10 件。3 つの札・暦・くりかえし・期間）、`tests/prefs.test.mjs`
+
+### サーバーとのやりとりを軽くする：変わっていない記録を丸ごと取り直さない（2026-12-09 Issue #104。版 2026-12-09a）
+
+開いている端末は 20 秒ごとに `GET /api/data` でサーバーの記録を見に行く。前は、変わっていなくても毎回、記録を丸ごと受け取っていた。
+
+- **サーバー**（`server.py` の `do_GET`）: `GET /api/data` の答えに頭書き `X-Bubbles-Tag`（答えの本文の sha256 の頭 32 桁）を付ける。`?have=<札>` が今の答えの札と同じなら、本文の代わりに `{"same": true}` だけを返す。札は本文そのものから作るので、版・中身・`minSchema`・役割・誰の個人かのどれが変わっても札が変わる
+- **端末**（`js/sync.js` の `getData`）: 受け取った答えを札と一緒にタブの中だけに覚え（`localStorage` には入れない）、次は札を言う。短い返事なら覚えた答えを使う。あとの手順（合わせる・`PUT`・409 のやり直し）は、丸ごと受け取ったときと同じ
+- **前の版とのあいだ**: `?have` の無い要求（前の版の端末・gantt・diary・機械の鍵）には今までどおり丸ごと返す。札を付けないサーバー（前の版）には、端末は札を言わない。記録の形・印・`PUT` は変えていない
+- **減るもの**: 変わっていないときの送る量（記録の大きさ → 十数バイト）と、前段の圧縮・端末の読み取り。サーバーが記録のファイルを読む手間は変わらない（札を作るために読む）
+- **前から入っている軽くする工夫**: 前段（Caddy）の圧縮（`encode zstd gzip`）、画面のファイルは service worker の箱から出す（版を上げたときだけ取り直す）、画面が見えていない間は見に行かない、届かないときは間隔を 60 秒まで延ばす
+- テスト: `python3 -m unittest tests/test_server.py`（`test_get_with_same_tag_sends_no_body`）、`node tests/sync-have.test.mjs`（5 件）
 
 ### 同じ海を 2 つのタブで開いたときの取り込み（2026-12-05 Issue #103。版 2026-12-05b）
 
