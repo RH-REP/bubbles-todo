@@ -39,6 +39,16 @@ function fixedTag(dir) {
   try { return store.tagDir(dir) || null; } catch (err) { return null; }
 }
 
+/* 泡の生まれる海（2026-12-10。store.bornSea()）。泡になりかけが 1 つ以上あるとき（と、いまそこにいるとき）だけ並べる。
+   タグではないので、入り江の数にも並べ替えにも入らない */
+function bornSafe(current) {
+  if (!has('bornSea') || !has('hasNascent')) return null;
+  try {
+    const b = store.bornSea();
+    return (b && (store.hasNascent() || current === 'born')) ? b : null;
+  } catch (err) { return null; }
+}
+
 function maxSeas() { return Number(store.MAX_SEAS) || 10; }
 
 /* 海にできる（＝まだ海になっていない）タグ。＋の一覧に出す…のではなく、
@@ -133,7 +143,15 @@ function render() {
   root.count.textContent = seas.length + ' / ' + maxSeas();
   root.grid.replaceChildren();
 
-  /* 中央（タグ無し）。列の左端で、動かせない・やめられない */
+  /* 泡の生まれる海。中央の左。動かせない・やめられない（数は出さない） */
+  const born = bornSafe(root.current);
+  if (born) {
+    root.grid.appendChild(makeTile({
+      face: 'born', name: born.name, sub: '左（動かせない）', color: born.color, fixed: true,
+    }));
+  }
+
+  /* 中央（タグ無し）。入り江の列の左端で、動かせない・やめられない */
   root.grid.appendChild(makeTile({
     face: 'center', name: CENTER_NAME, sub: CENTER_NOTE, color: 'var(--bub-edge)', fixed: true,
   }));

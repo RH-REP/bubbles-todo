@@ -27,7 +27,9 @@
 | 引き | 海の画面の長押しで出る入り江の一覧（並べ替え・ふやす・やめる）。引き出しとは別 | `js/seamap.js` |
 | 水面 | 今日に置いたものが浮かぶ所（今日の画面） | `days`（`store.setDay`） |
 | 気孔 | 海の底の小さな岩。入りきらない泡を1つずつ呼ぶ | `js/screens/sea.js` |
-| 固有枠 | 動かせない入り江（上＝長期保留・下＝完了） | `store.tagDirFixed` |
+| 固有枠 | 動かせない入り江（上＝長期保留・下＝完了）と、中央の左の泡の生まれる海 | `store.tagDirFixed`・`store.bornSea` |
+| 泡の生まれる海 | 中央の海の左の固有枠。泡になりかけだけが浮かぶ（下の「泡の生まれる海」） | 面 `'born'`（`js/seafaces.js`）・`store.bornSea()`・`nascentItems()` |
+| 泡になりかけ | まだ泡にするか決めていない書きかけの問い。記録は `hold: true`・`holdUntil` なし・`nascent: true` | `store.isNascent`・`setNascent` |
 | タグ | 泡に付ける印。横一列に並べたものが入り江 | `store.tags()` |
 
 - サーバーに繋ぐ・入るのは、設定の「海を設定する」の ⚙ の1か所（同期の先を選ぶ → その海を開く → ⚙ の「この海のサーバーに入る」）
@@ -575,6 +577,7 @@ node --test tests/related.test.mjs
 node --test tests/deadline.test.mjs
 node --test tests/notes.test.mjs
 node --test tests/notesign.test.mjs
+node tests/nascent.test.mjs
 python3 -m unittest tests/test_server.py
 python3 -m unittest tests/test_server_machine.py
 python3 -m unittest tests/test_server_oauth.py
@@ -1684,6 +1687,41 @@ Issue #83「ローカルへの自動バックアップ追加」（app やサー�
   フォルダは［フォルダ（自動）］と同じもの（選ぶとそちらも入り、そちらの時機でも書く。止めるのはそちらの［止める］）。
   ブラウザは押す操作なしにファイルを書かせないので Chrome・Edge だけ。ほかのブラウザでは［読み込む］→［この端末］の［ファイルに保存］で手でファイルにする
 - テスト `node tests/localbackup.test.mjs`。**まだ確かめていない**: 本物のブラウザの IndexedDB への読み書きと、設定の画面の見た目
+
+## 泡の生まれる海（2026-12-10。版 2026-12-10b）
+
+利用者の指示「調べかけの問いを泡にする仕組みを取り込んで / 海に泡の生まれる場所（仮名）というのを追加してそこに泡になりかけをおきたい」
+「B、下は完了なので、生まれる海自体は左側に」（決定は `app_spec` の `minutes/261210_泡の生まれる海.md`。名前は仮）。
+
+- **泡になりかけ**＝まだ泡にするか決めていない書きかけの問い。秘書（todo_secretary の `session-add`）が足すか、泡の生まれる海の書く欄に書くと入る。
+  記録は todo の `hold: true`・`holdUntil` なし・`nascent: true`（`nascent` は真のときだけ持つ欄）。**記録の形の版（SCHEMA・minSchema）は上げていない**
+  ——この欄を知らない版の bubble・gantt・diary・秘書の一覧には、海に戻す日の無い長期保留の泡として見える。
+  知らない版が長期保留を外した・戻す日を付けた記録は、泡になりかけではなくなる（読み込みの `normalizeTodo` が `nascent` を落とす）
+- **泡の生まれる海**＝中央の海の左の固有枠（面の名前 `'born'`、列 -1）。泡になりかけだけが出る。
+  **タグにしていない**（`TAG_DEFAULTS`・`tagList`・`seaList` に入れない。`store.js` の `BORN_SEA` の定数 1 つ）——タグの一覧は記録に入り、前の版に届くと利用者のタグとして並んでしまうため。
+  入り江の数（10 個）に入らず、設定で消せず、並べ替えにも出ない。色は青磁 `#8be1cb`（今ある 11 色との最小色差を最大にする色。`tools/pick_sea_color.mjs`）
+- **出る所・出ない所**: 泡になりかけは `store.nascentItems()` だけに出る。`store.all()`・`todays()`・`itemsOnDay()`・`holds()`・`inTag('hold')`・`count()` などの
+  一覧と数（`store.js` の `isOut`）には出ない＝中央・入り江・長期保留の海・今日・左のメニュー・おすすめ・輝く泡・日付で見る・週と月・カレンダーの書き出し（.ics）・さがす、のどこにも出ない。
+  長期保留の札（`tagsOf` の `hold`）も付いていない扱いなので、泡の色はふつうの泡のまま
+- **行き方**: 泡になりかけが 1 つ以上あるときだけ、中央の海の左の端に海の端の札「← 泡の生まれる海」が出て、左へなぞると入る（リスト表示の間は左の端のボタン、引きにも並ぶ）。
+  数・バッジは出さない。無いときは今までどおり列の端で、左へは行けない。いる間に最後の 1 つが無くなっても留まれる（空の海。何も言わない）。出ると面は畳まれる。
+  海の端の札は 2026-11-26 から押す的ではない（ただの背景）ので、この札も押せない。並びの計算は `js/seafaces.js`（DOM を触らない）
+- **詳細（盤）のいちばん上の段**（泡になりかけを開いたときだけ。`js/bubble.js` の `buildCenterPanel` が `actions.nascent` を見て組む）:
+
+  | ボタン | 記録 | 出る先 |
+  |---|---|---|
+  | ［泡にする］ | `nascent` と `hold` を外す（`store.setHold(id, false)`） | 中央の海（タグがあればその入り江） |
+  | ［長期保留で泡にする］（3 日後に海に戻す） | `nascent` を外し、`hold` のまま `holdUntil`＝今日＋3 日（`store.setHold(id, true, store.dayAfter(3))`） | 上の長期保留の海。その日に海へ戻る |
+  | ［見送る］ | 削除と同じ（`store.remove`。墓石） | どこにも出ない。さがすと「消した」として出て戻せる |
+
+  3 つとも知らせ（toast）の［取り消す］／［元に戻す］と Cmd+Z で戻せ、戻すと泡になりかけに戻る（`store.setNascent(id, true)`・`store.restore`）。［見送る］は取り消せるので、削除の確かめは出さない。
+  名前・作業記録などほかの欄は今までどおり直せる。**［長期保留］の札は、泡になりかけの詳細には出さない**（［長期保留で泡にする］がその役）。
+  泡になりかけを下のタブ（今日・きっかけ・すきま）へ運ぶと、先に泡にしてから置く（左のメニューの「今日に」が長期保留を解いてから置くのと同じ）。海のタブへ運ぶと泡にするだけ
+- **書く欄**: 泡の生まれる海で書くと、泡になりかけとして入る（`store.add(text, { nascent: true })`）
+- 作り: `js/store.js`（`BORN_SEA`・`isNascentT`・`isOut`・`bornSea`・`nascentItems`・`hasNascent`・`isNascent`・`setNascent`、`setHold`・`setHoldUntil` が印を外す）、
+  `js/seafaces.js`（面の並び）、`js/screens/sea.js`（面 `'born'`・札・書く欄・3 つの操作）、`js/bubble.js`（詳細の段）、`js/seamap.js`（引きの札）、`js/app.js`（左のメニューからの開き先）、`css/bubble.css`（`.bc-born`）。
+  テスト `node tests/nascent.test.mjs`。**まだ確かめていない**: 画面（札・なぞって入る・詳細の 3 つのボタン・書く欄・引き・空になったあと出ると面が畳まれること）はブラウザで見ていない。
+  泡になりかけの見た目（泡に代わる姿）は別に検討中で、今は泡のまま
 
 ## カレンダーに書き出す（.ics。2026-12-10 Issue #105。版 2026-12-10a）
 

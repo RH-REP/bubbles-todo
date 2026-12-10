@@ -185,6 +185,31 @@ const MAX_SEAS = 10;
    どの海にも出ないまま見えなくなる。だから構造として置き、左右だけを取り合いにする。 */
 const FIXED_DIRS = { hold: 'up', done: 'down' };
 
+/* 泡の生まれる海（2026-12-10 ユーザーの決定。app_spec の minutes/261210_泡の生まれる海.md）。
+   **中央の海の左に置く固有枠。**泡になりかけ（下の isNascentT）だけが出る。
+
+   ■ タグにしない（TAG_DEFAULTS・tagList・seaList に入れない）
+   タグの一覧は記録に保存され、ほかの端末・前の版にも届く。ここに 1 行足すと、前の版は
+   それを利用者の作ったタグとして読み、設定・盤の札・フィルターに並べてしまう。
+   泡になりかけは todo の欄（hold・nascent）だけで決まるので、海のほうは記録に持たせず、
+   この定数 1 つに置く。入り江の数（MAX_SEAS）にも入らず、設定で消せず、並べ替えにも出ない。
+
+   ■ 色（青磁 #8be1cb。OKLCH .850 .090 176）
+   TAG_DEFAULTS のきっかけの色と同じ決め方：パステルの帯（L .85〜.94 / C .05〜.09）を総当たりし、
+   今ある 11 色（特別な 5 つ＋TAG_PALETTE の 6 つ）すべてに対する最小色差（OKLab ΔE。正常＋色覚特性 3 型）を
+   最大にする色を選んだ（tools/pick_sea_color.mjs）。最小色差は .0337（2 型で薄紅と）。
+   今の 11 色どうしの最小は .0244（3 型で薄紅と撫子）なので、足しても色差の下限は動かない。
+   泡そのものは染めない（泡になりかけの見た目はふつうの泡のまま）。使うのは海の端の札の点と、面にうっすら敷く色だけ */
+const BORN_SEA = { id: 'born', name: '泡の生まれる海', color: '#8be1cb', dir: 'left' };
+
+/* 泡になりかけか。記録の形は hold:true・holdUntil なし・nascent:true（nascent は真のときだけ持つ欄）。
+   記録の形の版（SCHEMA）は上げていないので、前の版・gantt・diary・秘書には、海に戻す日の無い長期保留として見える。
+   前の版が長期保留を外した・戻す日を付けたものは、もう泡になりかけではない（欄が残っていても読まない。
+   読み込みの normalizeTodo が欄ごと落とす）。完了したものも数えない（完了の海にだけ出る） */
+function isNascentT(t) {
+  return !!t && t.nascent === true && !!t.hold && !t.holdUntil && !t.done;
+}
+
 /* 面の向き全部（固有枠を含む）。tagDir() の引数を見るのに使う */
 const ALL_DIRS = ['up', 'left', 'right', 'down'];
 
@@ -697,7 +722,8 @@ function hasTag(t, tagId) {
   if (tagId === 'plan') return !!t.plan;
   if (tagId === 'gap') return !!t.gap;
   if (tagId === 'done') return !!t.done;
-  if (tagId === 'hold') return !!t.hold;
+  /* 泡になりかけは、記録の上では hold だが、長期保留の札は付いていない（長期保留の海・その数・泡の色に出さない） */
+  if (tagId === 'hold') return !!t.hold && !isNascentT(t);
   return Array.isArray(t.tags) && t.tags.indexOf(tagId) >= 0;
 }
 
@@ -1057,6 +1083,9 @@ function normalizeTodo(t, anchorIds, tagIds, gapSlotIds, migrateDay) {
     ...whoFields(t),
     /* 輝いた時刻（2026-11-24。js/glow.js）。形の合わないもの・無いものは欄を置かない */
     ...(litAtOf(t) ? { litAt: litAtOf(t) } : {}),
+    /* 泡になりかけの印（2026-12-10）。真のときだけ持つ。長期保留で、海に戻す日が無いときだけ意味がある
+       （前の版が長期保留を外した・戻す日を付けたなら、ふつうの泡・長期保留の泡になったので落とす） */
+    ...((t.nascent === true && hold && !holdUntil) ? { nascent: true } : {}),
   }));
 }
 
@@ -1070,6 +1099,7 @@ const TODO_KNOWN = new Set([
   'start', 'due', 'project', 'ext', 'firstSpan',
   'assignee', 'added_by', 'done_by',
   'litAt',
+  'nascent',
 ]);
 
 /* 選ぶときの基準の欄（2026-11-24 ユーザーの決定。app_spec の minutes/261124_選ぶときの基準.md）。
@@ -1577,6 +1607,12 @@ function useData(data) {
    画面が all() を並べる場所（海の「リスト表示」など）に墓石を混ぜないため */
 function isLive(t) { return !!t && !t.trashed; }
 
+/* 泡として出ているか（2026-12-10）。生きていて、泡になりかけでないもの。
+   **一覧を返す問い合わせ（all・todays・count など）はこちらで選ぶ**——泡になりかけは
+   泡の生まれる海（nascentItems）だけに出し、ほかの海・今日・カレンダー・書き出し・数には出さない。
+   get(id) と書き込み口は isLive のまま（泡になりかけも盤で開いて直せる） */
+function isOut(t) { return isLive(t) && !isNascentT(t); }
+
 /* 新しい泡の雛形（add と、毎月くりかえす の写しが使う）。
    opts = { fx, fy, today }。today:true なら今日のキーを1つ入れる */
 function blankTodo(body, opts) {
@@ -1587,7 +1623,8 @@ function blankTodo(body, opts) {
     /* days が本体。today:true で作るときは今日のキーを1つ入れる
        （today そのものは defineToday() が days から出す） */
     days: o.today ? [todayKey()] : [],
-    hold: false,
+    /* nascent:true なら泡になりかけとして作る（泡の生まれる海の書く欄。hold と対で立てる） */
+    hold: o.nascent === true,
     holdUntil: null,
     createdAt: Date.now(),
     fx: Number.isFinite(o.fx) ? o.fx : 0.2 + Math.random() * 0.6,
@@ -1613,6 +1650,7 @@ function blankTodo(body, opts) {
     fav: false,
     urgent: null,
     important: null,
+    ...(o.nascent === true ? { nascent: true } : {}),
   });
 }
 
@@ -1784,7 +1822,8 @@ export const store = {
 
      消した（trashed）ものは all() からも外れる。どこにも見えない。
      全件を見るのは allIncludingTrashed() / trashedItems() だけ */
-  all()      { return items.filter(isLive); },
+  /* 泡になりかけ（2026-12-10）は all() にも出ない。泡の生まれる海の中身は nascentItems() で読む */
+  all()      { return items.filter(isOut); },
 
   /* 墓石も含めた全件。画面はここを読まない。
      「内部メタデータを操作しない限り戻せる」の、その内部側の口 */
@@ -1798,10 +1837,10 @@ export const store = {
      ・完了したもの（完了の海にだけ出す）
      いずれも必要ならユーザーがまた書けばいい、という前提 */
   floating() {
-    return items.filter(t => isLive(t) && !t.done && !t.today && !t.gap && !t.plan
+    return items.filter(t => isOut(t) && !t.done && !t.today && !t.gap && !t.plan
       && !(Array.isArray(t.anchors) && t.anchors.length));
   },
-  todays()   { return items.filter(t => isLive(t) && t.today && !t.done); },
+  todays()   { return items.filter(t => isOut(t) && t.today && !t.done); },
   /* 消したもの（墓石）は無いものとして扱う。remove() が項目を配列から取り除いていた
      ころと同じで、消したあとの get() は null。
      これで setToday / setSlot / complete / start ... の書き込み口も、
@@ -1809,7 +1848,7 @@ export const store = {
   get(id)    { return items.find(t => t.id === id && isLive(t)) || null; },
   /* 書いたものの総数。完了したものも含む（消えていないので）。all() と数が合う。
      消したものは含まない */
-  count()    { return items.reduce((n, t) => n + (isLive(t) ? 1 : 0), 0); },
+  count()    { return items.reduce((n, t) => n + (isOut(t) ? 1 : 0), 0); },
 
   /* --- 書き --- */
   /* opts = { fx, fy, today }
@@ -2027,7 +2066,7 @@ export const store = {
      消したもの（墓石）だけは出さない。 */
   itemsOnDay(key) {
     if (typeof key !== 'string') return [];
-    return items.filter(t => isLive(t) && t.days.indexOf(key) >= 0);
+    return items.filter(t => isOut(t) && t.days.indexOf(key) >= 0);
   },
 
   /* 置く／外す。過去でも未来でも同じ口を使う。
@@ -2068,9 +2107,13 @@ export const store = {
     const next = !!on;
     const key = !next ? null
       : (until === undefined ? (t.holdUntil || null) : dayKeyOrNull(until));
-    if (t.hold === next && (t.holdUntil || null) === key) return false;
+    /* 泡になりかけ（2026-12-10）に長期保留の操作をしたら、そこで泡になる（印を外す）。
+       外す → ふつうの泡、付ける・日を決める → 長期保留の泡。印を戻すのは setNascent だけ */
+    const wasNascent = t.nascent === true;
+    if (!wasNascent && t.hold === next && (t.holdUntil || null) === key) return false;
     t.hold = next;
     t.holdUntil = key;
+    delete t.nascent;
     persist(); emit();
     return true;
   },
@@ -2094,6 +2137,42 @@ export const store = {
     const k = dayKeyOrNull(key);
     if ((t.holdUntil || null) === k) return false;
     t.holdUntil = k;
+    if (k) delete t.nascent;      /* 海に戻す日を決めたら、長期保留の泡（泡になりかけではなくなる） */
+    persist(); emit();
+    return true;
+  },
+
+  /* --- 泡の生まれる海（2026-12-10。上の BORN_SEA・isNascentT）--- */
+
+  /* 泡の生まれる海そのもの（名前・色）。タグではないので tags()・seas() には出ない。中身はコピー */
+  bornSea() { return { id: BORN_SEA.id, name: BORN_SEA.name, color: BORN_SEA.color, dir: BORN_SEA.dir, special: true, hidden: false }; },
+
+  /* 泡の生まれる海の中身（泡になりかけ）。書いた順（items の並び） */
+  nascentItems() { return items.filter(t => isLive(t) && isNascentT(t)); },
+
+  /* 泡になりかけが 1 つでもあるか（海の端の札を出すかどうか。数は返さない） */
+  hasNascent() { return items.some(t => isLive(t) && isNascentT(t)); },
+
+  isNascent(id) { return isNascentT(store.get(id)); },
+
+  /* 泡になりかけにする／その印だけを外す。
+     on  … 長期保留（海に戻す日なし）＋印。完了したものは受けない
+     off … 印だけ外す（長期保留のまま＝海に戻す日の無い長期保留の泡になる）
+     泡にする（海へ出す）は setHold(id, false)、長期保留で泡にするは setHold(id, true, 日)。
+     どちらも印を外す。取り消しは setNascent(id, true) で元の姿に戻る */
+  setNascent(id, on) {
+    const t = store.get(id);
+    if (!t) return false;
+    if (on) {
+      if (t.done) return false;
+      if (isNascentT(t)) return false;
+      t.hold = true;
+      t.holdUntil = null;
+      t.nascent = true;
+    } else {
+      if (t.nascent !== true) return false;
+      delete t.nascent;
+    }
     persist(); emit();
     return true;
   },
@@ -2132,7 +2211,7 @@ export const store = {
   /* 上の海の中身。完了したものは出さない（あちらはふりかえりから見る）。
      戻ってくる日が近い順、日を決めていないものは後ろ */
   holds() {
-    return items.filter(t => isLive(t) && t.hold && !t.done).sort((a, b) => {
+    return items.filter(t => isOut(t) && t.hold && !t.done).sort((a, b) => {
       const x = a.holdUntil || '', y = b.holdUntil || '';
       if (x === y) return 0;
       if (!x) return 1;
@@ -2213,7 +2292,7 @@ export const store = {
   },
   /* 印の付いたもの。完了したものは出さない。付けた順は持たないので、書いた順（新しい順） */
   favItems() {
-    return items.filter(t => isLive(t) && t.fav && !t.done)
+    return items.filter(t => isOut(t) && t.fav && !t.done)
       .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
   },
 
@@ -2318,7 +2397,7 @@ export const store = {
      2 つの端末で別々に決めて合わさったときは、書いた時刻の新しいほう（無ければ先に並ぶほう） */
   keyItem(day) {
     if (!dayKeyOrNull(day)) return null;
-    const c = items.filter(t => isLive(t) && t.days.indexOf(day) >= 0 && Array.isArray(t.key) && t.key.indexOf(day) >= 0);
+    const c = items.filter(t => isOut(t) && t.days.indexOf(day) >= 0 && Array.isArray(t.key) && t.key.indexOf(day) >= 0);
     if (c.length <= 1) return c[0] || null;
     const at = t => { const v = stamps && stamps['todo:' + t.id]; return Number(Array.isArray(v) ? v[0] : v) || 0; };
     return c.slice().sort((a, b) => at(b) - at(a))[0];
@@ -2349,7 +2428,7 @@ export const store = {
   /* その日の先に済ませる（その日に置いた泡のうち、first にその日を持つもの。完了したものも含む。並びは記録の順） */
   firstItems(day) {
     if (!dayKeyOrNull(day)) return [];
-    return items.filter(t => isLive(t) && t.days.indexOf(day) >= 0 && Array.isArray(t.first) && t.first.indexOf(day) >= 0);
+    return items.filter(t => isOut(t) && t.days.indexOf(day) >= 0 && Array.isArray(t.first) && t.first.indexOf(day) >= 0);
   },
   isFirst(id, day) {
     const t = store.get(id);
@@ -2435,11 +2514,11 @@ export const store = {
 
   /* その枠に入っているもの。並びは登録順 */
   inSlot(slot) {
-    return items.filter(t => isLive(t) && t.today && !t.done && t.slots.indexOf(slot) >= 0);
+    return items.filter(t => isOut(t) && t.today && !t.done && t.slots.indexOf(slot) >= 0);
   },
 
   /* 「今日する」に入っているが、まだどの枠にも入れていないもの */
-  unslotted() { return items.filter(t => isLive(t) && t.today && !t.done && !t.slots.length); },
+  unslotted() { return items.filter(t => isOut(t) && t.today && !t.done && !t.slots.length); },
 
   /* --- アンカー（きっかけ） ---
      「もし〈状況〉なら〈行動〉」の〈状況〉にあたる軸。時間帯ではなく、
@@ -2614,7 +2693,7 @@ export const store = {
      並びはぶら下げた順で、先頭が主役（そのきっかけで最初にやること） */
   inAnchor(anchorId) {
     return items
-      .filter(t => isLive(t) && !t.done
+      .filter(t => isOut(t) && !t.done
         && Array.isArray(t.anchors) && t.anchors.indexOf(anchorId) >= 0)
       .sort((a, b) => orderIn(a, anchorId) - orderIn(b, anchorId));
   },
@@ -2644,7 +2723,7 @@ export const store = {
   /* きっかけの画面に置いたが、まだどのアンカーにもぶら下げていないもの。作成順（古い順） */
   planUnsorted() {
     return items
-      .filter(t => isLive(t) && t.plan && !t.done
+      .filter(t => isOut(t) && t.plan && !t.done
         && !(Array.isArray(t.anchors) && t.anchors.length))
       .sort((a, b) => a.createdAt - b.createdAt);
   },
@@ -2930,7 +3009,7 @@ export const store = {
   /* すきま時間にできるもの。作成順（古い順）。
      「今日する」に入っているかは問わない。すきま時間は今日の予定とは別に訪れる */
   gapItems() {
-    return items.filter(t => isLive(t) && t.gap && !t.done)
+    return items.filter(t => isOut(t) && t.gap && !t.done)
       .sort((a, b) => a.createdAt - b.createdAt);
   },
 
@@ -3068,7 +3147,7 @@ export const store = {
   /* その枠にぶら下がっているもの。ぶら下げた順（＝先頭が古い） */
   inGapSlot(slotId) {
     return items
-      .filter(t => isLive(t) && !t.done && t.gap
+      .filter(t => isOut(t) && !t.done && t.gap
         && Array.isArray(t.gapSlots) && t.gapSlots.indexOf(slotId) >= 0)
       .sort((a, b) => gapOrderIn(a, slotId) - gapOrderIn(b, slotId));
   },
@@ -3076,7 +3155,7 @@ export const store = {
   /* すきま時間に入れてあるが、まだどの枠にも入れていないもの。作成順（古い順） */
   gapUnsorted() {
     return items
-      .filter(t => isLive(t) && t.gap && !t.done
+      .filter(t => isOut(t) && t.gap && !t.done
         && !(Array.isArray(t.gapSlots) && t.gapSlots.length))
       .sort((a, b) => a.createdAt - b.createdAt);
   },
@@ -3314,7 +3393,7 @@ export const store = {
      完了の海の中身は doneItems() で読む——なので inTag('done') は常に空になる */
   inTag(tagId) {
     if (!findTag(tagId)) return [];
-    return items.filter(t => isLive(t) && !t.done && hasTag(t, tagId));
+    return items.filter(t => isOut(t) && !t.done && hasTag(t, tagId));
   },
 
   /* --- 一手の記録 ---
@@ -3706,7 +3785,7 @@ export const store = {
   writtenCount(days) {
     const set = new Set(recentDays(days));
     return items.reduce((n, t) =>
-      n + ((isLive(t) && set.has(dayOf(t.createdAt))) ? 1 : 0), 0);
+      n + ((isOut(t) && set.has(dayOf(t.createdAt))) ? 1 : 0), 0);
   },
 
   /* 直近 days 日のうち、1件以上着手した日の数 */
@@ -3793,7 +3872,7 @@ export const store = {
    決まった書き換えで、断ると控えが昨日のままになる。
    口を足したらここにも足す（tests/sync.test.mjs が、persist() を呼ぶ口の漏れを見る） */
 export const WRITE_METHODS = [
-  'add', 'remove', 'untrash', 'complete', 'uncomplete', 'restore', 'setDay', 'setToday', 'setHold', 'setHoldUntil',
+  'add', 'remove', 'untrash', 'complete', 'uncomplete', 'restore', 'setDay', 'setToday', 'setHold', 'setHoldUntil', 'setNascent',
   'setFav', 'setAssignee', 'moveOut', 'setPriority', 'setQuadrant', 'setSize', 'setDueKind', 'setKey', 'setFirst', 'setSlot', 'moveSlot', 'clearSlots', 'addAnchor', 'setAnchorSchedule', 'renameAnchor', 'removeAnchor',
   'moveAnchor', 'setAnchor', 'moveItemAnchor', 'clearAnchors', 'setPlan', 'setText', 'setDetail', 'setFirstStep', 'setUrl', 'setGap',
   'addGapSlot', 'renameGapSlot', 'removeGapSlot', 'moveGapSlot', 'setGapSlot', 'moveToGapSlot', 'clearGapSlots',

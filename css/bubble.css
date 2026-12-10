@@ -1837,6 +1837,13 @@ body.pref-hide-tags .bub-center .bc-tag-btn:not([data-special="1"]) { display: n
 .bub-center .bc-act-main { font-size: 16px; font-weight: 700; }
 .bub-center .bc-act-sub { font-size: 11.5px; font-weight: 500; opacity: .92; }
 
+/* 泡になりかけの段（2026-12-10。泡の生まれる海）。盤のいちばん上。主の［泡にする］は［始める］と同じ強さ、
+   ほかの 2 つは並べて弱く。添え書きのある側と高さがそろうよう、2 つとも縦に並べて中央に寄せる */
+.bub-center .bc-born { display: grid; gap: 8px; }
+.bub-center .bc-born-main { min-height: 48px; }
+.bub-center .bc-born-sub { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; }
+.bub-center .bc-born-sub .bc-act-main { font-size: 14px; font-weight: 600; }
+
 /* 日付の段 */
 .bub-center .bc-dates { display: grid; gap: 4px; }
 .bub-center .bc-dates-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }

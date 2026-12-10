@@ -967,6 +967,41 @@ function buildCenterPanel(id, ariaLabel, onStart, actions, runAction, info) {
      ボタンは actionRow が data-part を付けて作る。完了した泡の「海にもどす」も done として扱う */
   if (acts) acts.querySelectorAll('[data-part]').forEach(b => foldPart(b, b.dataset.part, false));
 
+  /* ---- 泡になりかけの段（2026-12-10。泡の生まれる海。app_spec の minutes/261210_泡の生まれる海.md）----
+     泡になりかけを開いたときだけ、盤のいちばん上に 3 つ：
+       [ 泡にする ]                                  ← 主。中央の海に出る
+       [ 長期保留で泡にする（3 日後に海に戻す）][ 見送る ]
+     画面側が actions.nascent = { days, onHatch, onHatchHeld, onSkip } を渡したときだけ組む（ほかの泡には出ない）。
+     押すと盤を畳んでから走る（runAction。名前などの打ちかけは畳むときに書かれる）。知らせと取り消しは画面側。
+     畳まない（設定の「盤にはじめから出す欄」の外。この泡でいちばん先に決めることなので） */
+  const nas = (actions && actions.nascent && typeof actions.nascent === 'object') ? actions.nascent : null;
+  if (fields && nas) {
+    const box = el('div', 'bc-born');
+    box.dataset.part = 'born';
+    box.setAttribute('role', 'group');
+    box.setAttribute('aria-label', 'この泡をどうするか');
+    const mkBorn = (cls, main, sub, key) => {
+      if (typeof nas[key] !== 'function') return null;
+      const b = el('button', 'bc-act ' + cls);
+      b.type = 'button';
+      b.appendChild(el('span', 'bc-act-main', main));
+      if (sub) b.appendChild(el('span', 'bc-act-sub', sub));
+      b.setAttribute('aria-label', sub ? main + '（' + sub + '）' : main);
+      b.addEventListener('click', ev => { ev.preventDefault(); runAction(nas[key], key); });
+      return b;
+    };
+    const n = Number(nas.days) > 0 ? Math.floor(Number(nas.days)) : 3;
+    const hatch = mkBorn('bc-act-start bc-born-main', '泡にする', '', 'onHatch');
+    const held = mkBorn('bc-born-sub', '長期保留で泡にする', n + ' 日後に海に戻す', 'onHatchHeld');
+    const skip = mkBorn('bc-born-sub', '見送る', '', 'onSkip');
+    if (hatch) box.appendChild(hatch);
+    const row = el('div', 'bc-act-row');
+    if (held) row.appendChild(held);
+    if (skip) row.appendChild(skip);
+    if (row.childNodes.length) box.appendChild(row);
+    if (box.childNodes.length) fields.appendChild(box);
+  }
+
   /* ---- タグの名前 ----
      バブルは色でしかタグを表せない（小さくて文字が入らない）。盤には余白があるので、
      ここで名前を文字にする。点は色の目印にすぎないので aria-hidden。
@@ -1411,7 +1446,9 @@ function buildCenterPanel(id, ariaLabel, onStart, actions, runAction, info) {
     const has0 = new Set(ask(a, 'tagsOf', id) || []);
     const want = new Set(has0);
     /* 設定で隠したタグ（Issue #90）は出さない。この泡に付いているものだけは、外せるように残す */
-    const list = allTags.filter(t => t && t.id && t.id !== 'done' && (!t.hidden || has0.has(t.id)));
+    /* 泡になりかけには［長期保留］の札を出さない（上の［長期保留で泡にする］がその役。2026-12-10） */
+    const list = allTags.filter(t => t && t.id && t.id !== 'done' && (!t.hidden || has0.has(t.id))
+      && !(nas && t.id === 'hold'));
 
     const tags = el('div', 'bc-tags');
     list.forEach(t => {
@@ -2252,7 +2289,7 @@ function buildCenterPanel(id, ariaLabel, onStart, actions, runAction, info) {
      → 中身のあるリンク・書きかけの作業の記録 → 「その他」 → まれなもの（お気に入り・優先度・リンク・作業の記録・飛び先・削除）。
      欄そのものは上で組んだまま。ここでは置く順と、畳むかどうかだけを決める */
   /* 2026-11-24: 今日大事なこと・先に済ませる（pick）と印の段（prio）は名前のすぐ下（モック mock/choose-1124.html の 3）。畳まない */
-  const ORDER = ['name', 'step', 'acts', 'who', 'notes', 'detail', 'dates', 'tags', 'prio', 'pick', 'fav', 'url', 'memo', 'hist', 'jump', 'del'];
+  const ORDER = ['born', 'name', 'step', 'acts', 'who', 'notes', 'detail', 'dates', 'tags', 'prio', 'pick', 'fav', 'url', 'memo', 'hist', 'jump', 'del'];
   if (fields) {
     /* お気に入りは、印が付いていても「その他」へ（付いていれば名前の横に印を出す）。設定で選んだときは外に */
     ['fav'].forEach(p => fields.querySelectorAll(':scope > [data-part="' + p + '"]')

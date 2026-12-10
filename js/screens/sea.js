@@ -27,6 +27,7 @@ import { el, toast, clamp, holdRing } from '../ui.js';
 import { makeBubble, updateBubble, attachGestures, openMenu, diameterFor, DROPPABLE, centerBubble } from '../bubble.js';
 import { createField } from '../drift.js';
 import { openSeaMap, closeSeaMap, isOpen as seaMapOpen } from '../seamap.js';
+import { BORN, liveFacesOf, colOfFace, faceAtOf } from '../seafaces.js';   /* 面の並びの計算（泡の生まれる海を含む。2026-12-10） */
 import { openCalendar, closeCalendar, isOpen as calOpen } from '../calendar.js';
 import { playComplete, playSfx } from '../sound.js';
 import { giveSeat, openedOf, markOpened, unravel, THANKS } from '../glow.js';
@@ -140,7 +141,10 @@ const SHUF_D = 46;      /* 玉の直径 px。CSS の .sea-shuffle .rnd-b と同�
 
    ・列は左端が中央。海は store.seas() の順（＝引きで並べ替えた順）
    ・**上下は列とは別の軸**で、中央の列にだけ付く（固有枠。store の FIXED_DIRS）
-   ・面の名前は 'center' / 'up' / 'down' / 'sea:<タグid>'
+   ・面の名前は 'center' / 'up' / 'down' / 'sea:<タグid>' / 'born'
+   ・**'born'＝泡の生まれる海**（2026-12-10。app_spec の minutes/261210_泡の生まれる海.md）。中央の左（列 -1）の固有枠。
+     泡になりかけ（store.nascentItems()）だけが出る。泡になりかけが 1 つ以上あるときだけ、中央の左の端に札が出て入れる。
+     いる間に最後の 1 つが無くなっても、その海には留まれる（空の海。出たら面は畳まれる）
 
    なぜ面をタグの数だけ作るか。3枚（前・いま・次）を使い回す作りも試せるが、
    滑らせ終わったあとに中身を入れ替えることになり、drift はノードを id で使い回す
@@ -152,7 +156,23 @@ const SEA_PREFIX = 'sea:';
 
 /* いまの海の並び（タグのコピー。左から順）。1回の描画のあいだは覚えておく */
 let seaCache = null;
-function forgetSeas() { seaCache = null; }
+/* 泡の生まれる海へ入れるか（泡になりかけがあるか）。海の並びと同じく、1回の描画のあいだは覚えておく
+   ——覚えないと、store が変わってから描き直すまでの間に、まだ器（faces）の無い面を liveFaces() が返す */
+let bornCache = null;
+function forgetSeas() { seaCache = null; bornCache = null; }
+/* 泡の生まれる海そのもの（名前・色。store.bornSea()）。無い版では null＝面を作らない */
+function bornTag() {
+  if (!has('bornSea') || !has('nascentItems')) return null;
+  try { return store.bornSea() || null; } catch (err) { return null; }
+}
+function bornOpen() {
+  if (bornCache === null) {
+    let on = false;
+    if (bornTag() && has('hasNascent')) { try { on = !!store.hasNascent(); } catch (err) { on = false; } }
+    bornCache = on;
+  }
+  return bornCache;
+}
 function seaTags() {
   if (seaCache) return seaCache;
   let list = [];
@@ -165,21 +185,19 @@ const faceOfTag = id => SEA_PREFIX + id;
 const tagIdOfFace = f => (typeof f === 'string' && f.indexOf(SEA_PREFIX) === 0) ? f.slice(SEA_PREFIX.length) : '';
 
 /* いま在る面の一覧。中央・上下・海の列 */
-function liveFaces() {
-  const out = ['center'];
-  if (fixedTag('up')) out.push('up');
-  if (fixedTag('down')) out.push('down');
-  seaTags().forEach(t => out.push(faceOfTag(t.id)));
-  return out;
+/* 並びの計算（js/seafaces.js）に渡す、いまの様子 */
+function faceOrder() {
+  return {
+    seas: seaTags().map(t => faceOfTag(t.id)),
+    up: !!fixedTag('up'), down: !!fixedTag('down'),
+    /* 泡の生まれる海。泡になりかけがあるときだけ入れ、いまそこにいる間は面を残す */
+    born: bornOpen(), bornKept: curFace === BORN && !!bornTag(),
+  };
 }
+function liveFaces() { return liveFacesOf(faceOrder()); }
 
-/* 面の列番号。中央と上下は 0、海は 1 から */
-function colOf(face) {
-  const id = tagIdOfFace(face);
-  if (!id) return 0;
-  const i = seaTags().findIndex(t => t.id === id);
-  return i < 0 ? 0 : i + 1;
-}
+/* 面の列番号。中央と上下は 0、海は 1 から。泡の生まれる海は中央の左なので -1 */
+function colOf(face) { return colOfFace(face, faceOrder()); }
 
 /* **バブルを落とすとタグが付く端**。下（完了）は入れない。
 
@@ -521,6 +539,9 @@ function fixedTag(dir) {
 function faceTag(face) {
   if (!face || face === 'center') return null;
   if (face === 'up' || face === 'down') return fixedTag(face);
+  /* 泡の生まれる海はタグではないが、名前と色を持つ（札・名札・面の色に使う）。
+     タグを付け外しする所（端へ落とす・外す枠・書く欄）は BORN を先に見て分ける */
+  if (face === BORN) return bornTag();
   const id = tagIdOfFace(face);
   if (!id) return null;
   return seaTags().find(t => t.id === id) || null;
@@ -531,21 +552,19 @@ function faceTag(face) {
      ・中央だけ   … 上下の固有枠へも行ける（上下は列とは別の軸で、中央にだけ付く）
      ・上下から   … 下／上（＝中央）へ戻る */
 function faceAt(dir, from) {
-  const cur = from || curFace;
-  if (cur === 'up') return dir === 'down' ? 'center' : null;
-  if (cur === 'down') return dir === 'up' ? 'center' : null;
-  const order = ['center'].concat(seaTags().map(t => faceOfTag(t.id)));
-  const i = order.indexOf(cur);
-  if (i < 0) return null;
-  if (dir === 'left') return i > 0 ? order[i - 1] : null;
-  if (dir === 'right') return i + 1 < order.length ? order[i + 1] : null;
-  /* 上下は中央の列にだけ付く */
-  if (cur !== 'center') return null;
-  return fixedTag(dir) ? dir : null;
+  /* 計算は js/seafaces.js（泡の生まれる海＝中央の左。泡になりかけがあるときだけ入れる） */
+  return faceAtOf(dir, from || curFace, faceOrder());
 }
 
 /* その向きの面のタグ */
 function dirTagAt(dir, from) { return faceTag(faceAt(dir, from)); }
+
+/* その向きの端へ泡を落としたときに付くタグ。泡の生まれる海はタグではないので、落とし先にしない
+   （泡を泡になりかけへ戻す操作は作っていない） */
+function dropTagAt(dir) {
+  const to = faceAt(dir);
+  return to === BORN ? null : faceTag(to);
+}
 
 function daysOfSafe(id) {
   if (!has('daysOf')) return [];
@@ -900,6 +919,11 @@ function narrowName() {
 
 function faceItems(face) {
   if (face === 'center') return centerItems();
+  /* 泡の生まれる海。泡になりかけだけ（store.all() にも、ほかの海にも出ない） */
+  if (face === BORN) {
+    if (!bornTag()) return [];
+    try { return capForSea(store.nascentItems() || [], face); } catch (err) { return []; }
+  }
   const tag = faceTag(face);
   if (!tag) return [];
   if (tag.id === 'done') {
@@ -1026,14 +1050,17 @@ function addFromComposer() {
   const text = input.value.trim();
   if (!text) return null;
   /* 入力欄のあたりから生まれて浮かび上がる見え方にする（位置は割合で渡す） */
-  const added = store.add(text, { fx: 0.35 + Math.random() * 0.3, fy: 0.86 + Math.random() * 0.1 });
+  /* 泡の生まれる海で書いたものは、泡になりかけとして入る（タグの海で書くとそのタグが付くのと同じ考え方） */
+  const onBorn = curFace === BORN && !!bornTag();
+  const added = store.add(text, Object.assign({ fx: 0.35 + Math.random() * 0.3, fy: 0.86 + Math.random() * 0.1 },
+    onBorn ? { nascent: true } : {}));
   const id = added && typeof added === 'object' ? added.id
     : (typeof added === 'string' ? added : null);
   if (id) playSfx('add');
   /* 書いたものには、いまいる面のタグが付く。
      中央（ぜんぶ）では何も付かない。完了の海では付けない
      （書いた瞬間に完了になるのは筋が通らない）。 */
-  const tag = faceTag(curFace);
+  const tag = onBorn ? null : faceTag(curFace);
   if (id && tag && tag.id !== 'done' && has('setTag')) store.setTag(id, tag.id, true);
   else if (tag && tag.id === 'done') toast('『' + nameOf(tag) + '』には書けないので、中央の入り江に入れた');
   /* 入力欄の上の札で選んだタグ・期間（Issue #99） */
@@ -1137,7 +1164,7 @@ function actionsFor(id) {
     },
     onDelete: (node) => removeWithUndo(id, node),
   };
-  return Object.assign(a, glowExtras(id));
+  return Object.assign(a, glowExtras(id), nascentExtras(id));
 }
 
 /* 輝く泡を開いた（2026-11-24）：光がほどける。盤の上に一行、輪と粒、効果音 lit。今日には入れない・何も求めない。
@@ -1182,7 +1209,7 @@ function menuFor(id, node) {
       completeWithUndo(id);
     },
     onDelete:  () => removeWithUndo(id, node),
-  }, glowExtras(id)));
+  }, glowExtras(id), nascentExtras(id)));
 }
 
 /* ---------------- 一覧の行から盤を開く（Issue #56） ----------------
@@ -1276,6 +1303,62 @@ function removeWithUndo(id, node) {
   });
 }
 
+/* ---------------- 泡になりかけの 3 つの操作（2026-12-10。泡の生まれる海）----------------
+   盤のいちばん上の段（bubble.js の buildCenterPanel が actions.nascent を見て組む）から呼ばれる。
+     泡にする             … 印と長期保留を外す → 中央の海（タグがあればその入り江）に出る
+     長期保留で泡にする   … 印を外し、長期保留のまま、海に戻す日を今日＋3 日にする → 上の長期保留の海に出る
+     見送る               … ごみ箱へ（ほかの削除と同じ墓石。さがすと出てきて戻せる）
+   どれも知らせ（toast）から取り消せる。取り消すと、泡になりかけに戻る */
+const HATCH_HOLD_DAYS = 3;
+
+function isNascentSafe(id) {
+  if (!has('isNascent')) return false;
+  try { return !!store.isNascent(id); } catch (err) { return false; }
+}
+
+function hatchWithUndo(id) {
+  const t = store.get(id);
+  if (!t || !isNascentSafe(id) || !has('setHold')) return;
+  if (store.setHold(id, false) === false) return;
+  playSfx('add');
+  toast('「' + trim(t.text) + '」を泡にした', {
+    label: '取り消す', on: () => { if (has('setNascent')) store.setNascent(id, true); },
+  });
+}
+
+function hatchHeldWithUndo(id) {
+  const t = store.get(id);
+  if (!t || !isNascentSafe(id) || !has('setHold') || !has('dayAfter')) return;
+  const until = store.dayAfter(HATCH_HOLD_DAYS);
+  if (store.setHold(id, true, until) === false) return;
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(until || ''));
+  toast('「' + trim(t.text) + '」を長期保留の泡にした' + (m ? '。' + Number(m[1]) + '/' + Number(m[2]) + ' に海へ戻る' : ''), {
+    label: '取り消す', on: () => { if (has('setNascent')) store.setNascent(id, true); },
+  });
+}
+
+function skipWithUndo(id, node) {
+  if (node && node.isConnected) node.classList.add('is-popping');
+  const snap = store.remove(id);
+  if (!snap) return;
+  toast('「' + trim(snap.item ? snap.item.text : '') + '」を見送った', {
+    label: '元に戻す', on: () => store.restore(snap),
+  });
+}
+
+/* 盤に渡す中身。泡になりかけでなければ何も足さない（盤に段は出ない） */
+function nascentExtras(id) {
+  if (!isNascentSafe(id)) return {};
+  return {
+    nascent: {
+      days: HATCH_HOLD_DAYS,
+      onHatch: () => hatchWithUndo(id),
+      onHatchHeld: () => hatchHeldWithUndo(id),
+      onSkip: (node) => skipWithUndo(id, node),
+    },
+  };
+}
+
 /* ---------------- タブへのドロップ（契約 §2） ----------------
    所属は「追加」であって「移動」ではない。today / gap / anchors は独立して足される。 */
 
@@ -1292,6 +1375,12 @@ function dayWord(key) {
 function dropToTab(id, tabId) {
   const t = store.get(id);
   if (!t) return;
+  /* 泡になりかけを下のタブへ運んだら、先に泡にする（左のメニューの「今日に」が、長期保留を解いてから置くのと同じ）。
+     海のタブへ運んだときは、泡にするだけ。取り消すと泡になりかけに戻る */
+  const wasNascent = isNascentSafe(id);
+  if (wasNascent && tabId === 'sea') { hatchWithUndo(id); return; }
+  const hatch = () => { if (wasNascent && has('setHold')) store.setHold(id, false); };
+  const unhatch = () => { if (wasNascent && has('setNascent')) store.setNascent(id, true); };
 
   if (tabId === 'today') {
     if (!has('setToday')) return;
@@ -1303,9 +1392,10 @@ function dropToTab(id, tabId) {
       toast('「' + trim(t.text) + '」はもう ' + dayWord(key) + 'にある');
       return;
     }
+    hatch();
     store.setDay(id, key, true);
     toast('「' + trim(t.text) + '」を' + dayWord(key) + 'へ', {
-      label: '取り消す', on: () => store.setDay(id, key, false),
+      label: '取り消す', on: () => { store.setDay(id, key, false); unhatch(); },
     });
     return;
   }
@@ -1313,9 +1403,10 @@ function dropToTab(id, tabId) {
   if (tabId === 'gap') {
     if (!has('setGap')) return;
     if (t.gap) { toast('「' + trim(t.text) + '」はもうすきまにある'); return; }
+    hatch();
     store.setGap(id, true);
     toast('「' + trim(t.text) + '」をすきまへ', {
-      label: '取り消す', on: () => store.setGap(id, false),
+      label: '取り消す', on: () => { store.setGap(id, false); unhatch(); },
     });
     return;
   }
@@ -1325,9 +1416,10 @@ function dropToTab(id, tabId) {
        store 側に「きっかけの未分類」が用意されたので、そこまで運んで手を止める。
        用意が無い版のときは、何も変えずに置き場所だけ伝える。 */
     if (!has('setPlan')) { toast('きっかけの画面で置いてください'); return; }
+    hatch();
     store.setPlan(id, true);
     toast('「' + trim(t.text) + '」をきっかけの未分類へ', {
-      label: '取り消す', on: () => store.setPlan(id, false),
+      label: '取り消す', on: () => { store.setPlan(id, false); unhatch(); },
     });
     return;
   }
@@ -1397,6 +1489,7 @@ function placeRowOn() {
   /* 2026-12-03 Issue #101「…今日の大事とさっとやるのエリアを消して」: 既定では出さない。設定でオンにしたときだけ（js/prefs.js の seaPlace） */
   try { if (!loadPrefs().seaPlace) return false; } catch (e) { return false; }
   if (gathering && gridMode === 'quad') return false;
+  if (curFace === BORN) return false;      /* 泡になりかけは、まだ今日の話をしない */
   const tag = faceTag(curFace);
   return !(tag && (tag.id === 'done' || tag.id === 'hold'));
 }
@@ -1440,6 +1533,7 @@ let offTimer = 0, offArmed = false, offIn = false;
 
 /* いまの海のタグ。ぜんぶの海なら null＝枠を出さない */
 function offTag() {
+  if (curFace === BORN) return null;       /* タグの海ではない（外すものが無い） */
   return faceTag(curFace);
 }
 
@@ -1627,7 +1721,7 @@ function edgeHitAt(x, y, force) {
   near.sort((a, b) => a.d - b.d);
   for (let i = 0; i < near.length; i++) {
     const d = near[i].dir;
-    if (DROP_DIRS.indexOf(d) >= 0 && dirTagAt(d)) return d;
+    if (DROP_DIRS.indexOf(d) >= 0 && dropTagAt(d)) return d;
   }
   return null;
 }
@@ -1641,7 +1735,7 @@ function overTabbar(pt) {
 }
 
 function tagFromEdge(id, dir) {
-  const tag = dirTagAt(dir);
+  const tag = dropTagAt(dir);
   const t = store.get(id);
   if (!tag || !t) return;
   if (!has('setTag')) { toast('いまはタグを付けられない'); return; }
@@ -1986,6 +2080,15 @@ function goFace(face) {
   /* 面が変われば候補の集合も変わる。混ぜている途中なら畳む
      （別の海へ移ったのに、前の海のものが開くのは筋が通らない） */
   if (face !== curFace) cancelShuffle();
+  /* 空になった泡の生まれる海から出たら、滑り終わったあとで面を畳む（留まれるのは、いる間だけ。
+     畳まないと、次に記録が変わって描き直すまで、見えない面の漂い（raf）が回り続ける） */
+  if (curFace === BORN && face !== BORN) {
+    setTimeout(() => {
+      if (curFace === BORN || !world) return;
+      forgetSeas();
+      if (!bornOpen()) { syncFaceEls(); renderChrome(); }
+    }, 460);
+  }
   curFace = face;
   ensureField(face);
   setWorldFace(face);
@@ -2272,7 +2375,7 @@ function renderEdges() {
 
   EDGE_DIRS.forEach(dir => {
     const e = edges[dir];
-    const tag = dirTagAt(dir);
+    const tag = dragging ? dropTagAt(dir) : dirTagAt(dir);
     let show = false, label = '', aria = '', color = '', target = null;
 
     if (dragging) {
@@ -3545,13 +3648,14 @@ function renderChrome() {
   faceName.classList.toggle('is-narrow', narrow);
   faceDot.hidden = !tag;
   if (tag) faceDot.style.setProperty('--edge-c', colorOf(tag, curFace));
-  faceName.setAttribute('aria-label', name + 'の入り江');
+  /* 泡の生まれる海は入り江（タグの区切り）ではないので、名前だけ */
+  faceName.setAttribute('aria-label', curFace === BORN ? name : name + 'の入り江');
 
   liveFaces().forEach(f => {
     const fe = faces[f].el;
     const t = faceTag(f);
     const n = f === 'center' ? CENTER_NAME : nameOf(t);
-    fe.setAttribute('aria-label', n + 'の入り江');
+    fe.setAttribute('aria-label', f === BORN ? n : n + 'の入り江');
     /* 面ごとにうっすら色を敷く。名札だけだと、滑っている最中に
        別の海へ移ったことが分からない（どの面も同じ絵に見える） */
     if (t) fe.style.setProperty('--face-c', colorOf(t, f));
@@ -3565,7 +3669,8 @@ function renderChrome() {
     const f = faces[d];
     if (!f || !f.empty) return;
     const t = faceTag(d);
-    const show = !!t && faceItems(d).length === 0;
+    /* 泡の生まれる海が空のときは、何も言わない（催促の字を出さない） */
+    const show = !!t && d !== BORN && faceItems(d).length === 0;
     f.empty.hidden = !show;
     if (!show) return;
     /* 書いてあることが本当に起きること。端へ落とせない海に
@@ -3795,8 +3900,13 @@ function syncHint() {
 function syncComposer() {
   if (composeOpts) composeOpts.render();   /* いる海が変わると、札に出さないタグも変わる。タグの増減も拾う */
   const tag = faceTag(curFace);
-  const taggable = tag && tag.id !== 'done' && has('setTag');
   const base = '思いついたことを書く';
+  if (curFace === BORN && tag) {
+    input.placeholder = '『' + nameOf(tag) + '』に書く';
+    input.setAttribute('aria-label', base + '。『' + nameOf(tag) + '』に入る');
+    return;
+  }
+  const taggable = tag && tag.id !== 'done' && has('setTag');
   input.placeholder = taggable ? '『' + nameOf(tag) + '』に書く' : base;
   input.setAttribute('aria-label', taggable ? base + '。『' + nameOf(tag) + '』が付く' : base);
 }
@@ -4376,6 +4486,7 @@ export default {
   openFace(face, opt) {
     if (typeof face !== 'string' || !face) return false;
     forgetSeas();
+    syncFaceEls();                          /* 泡の生まれる海が開いたばかりでも、器を先に作る */
     let dir = null;
     if (face === 'center') dir = 'center';
     else if (liveFaces().indexOf(face) >= 0) dir = faceTag(face) ? face : null;

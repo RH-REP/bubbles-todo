@@ -396,6 +396,7 @@ function revealItem(t) {
   if (t.today) screen = 'today';
   else if (Array.isArray(t.anchors) && t.anchors.length) screen = 'plan';
   else if (t.gap) screen = 'gap';
+  else if (has('isNascent') && store.isNascent(t.id)) face = 'born';   /* 泡になりかけは泡の生まれる海（2026-12-10） */
   else if (t.hold || (has('spanHeld') && store.spanHeld(t.id))) face = 'hold';   /* 期間の外も（§11） */
   else {
     const seas = has('seas') ? (store.seas() || []) : [];
