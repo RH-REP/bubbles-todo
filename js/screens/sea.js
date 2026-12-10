@@ -27,7 +27,7 @@ import { el, toast, clamp, holdRing } from '../ui.js';
 import { makeBubble, updateBubble, attachGestures, openMenu, diameterFor, DROPPABLE, centerBubble } from '../bubble.js';
 import { createField } from '../drift.js';
 import { openSeaMap, closeSeaMap, isOpen as seaMapOpen } from '../seamap.js';
-import { BORN, liveFacesOf, colOfFace, faceAtOf } from '../seafaces.js';   /* 面の並びの計算（泡の生まれる海を含む。2026-12-10） */
+import { BORN, liveFacesOf, colOfFace, faceAtOf, budMarkOf } from '../seafaces.js';   /* 面の並びの計算（泡の生まれる海を含む。2026-12-10） */
 import { openCalendar, closeCalendar, isOpen as calOpen } from '../calendar.js';
 import { playComplete, playSfx } from '../sound.js';
 import { giveSeat, openedOf, markOpened, unravel, THANKS } from '../glow.js';
@@ -1232,7 +1232,8 @@ function openBoardFor(id, row) {
   const r = row.getBoundingClientRect();
   const dw = stage ? stage.clientWidth : 0, dh = stage ? stage.clientHeight : 0;
   const d = Math.max(44, Math.round(diameterFor(t.text, dw, dh)));
-  const node = makeBubble(Object.assign(itemOf(t), { colors: colorsOf(t), tagNames: namesOf(t) }),
+  const node = makeBubble(Object.assign(itemOf(t), { colors: colorsOf(t), tagNames: namesOf(t),
+    nascent: budMarkOf(curFace, curFace === BORN && isNascentSafe(id)) }),   /* 泡の生まれる海の一覧から開いたときも、閉じていない泡 */
     optsOf(t, d));
   /* 押した行の真ん中から寄っていくように置く（ドラッグ層の .bub は position:fixed） */
   node.style.left = Math.round(r.left + r.width / 2 - d / 2) + 'px';
@@ -1316,24 +1317,55 @@ function isNascentSafe(id) {
   try { return !!store.isNascent(id); } catch (err) { return false; }
 }
 
+/* ［泡にする］の変わり方（2026-12-10 追記。0.9 秒）：泡の生まれる海の泡になりかけに .is-hatching を付け、
+   輪の欠けが閉じて膜が現れてから、記録を変える（then）。そのあとは今までどおり（中央の海・長期保留の海へ移る）。
+   動きを減らす設定・泡が見えていない（一覧・ほかの海から）ときは待たずに then。見た目は css/bubble.css */
+const HATCH_MS = 900;
+const hatching = new Set();   /* 変わっている途中の id。二度押しで二度走らせない */
+function budNodeOf(id) {
+  const f = faces[BORN];
+  if (!f || !f.field || typeof f.field.nodeOf !== 'function') return null;
+  try { return f.field.nodeOf(id) || null; } catch (err) { return null; }
+}
+function closeBud(id, then) {
+  if (hatching.has(id)) return;
+  const node = budNodeOf(id);
+  if (reduceMotion() || !node || !node.isConnected || !node.classList.contains('is-nascent')) { then(); return; }
+  hatching.add(id);
+  node.classList.add('is-hatching');
+  setTimeout(() => {
+    hatching.delete(id);
+    try { then(); } finally {
+      /* 記録が変われば updateBubble が外すか、泡が海を移る。変えられなかったときは、閉じていない泡に戻す */
+      node.classList.remove('is-hatching');
+    }
+  }, HATCH_MS);
+}
+
 function hatchWithUndo(id) {
-  const t = store.get(id);
-  if (!t || !isNascentSafe(id) || !has('setHold')) return;
-  if (store.setHold(id, false) === false) return;
-  playSfx('add');
-  toast('「' + trim(t.text) + '」を泡にした', {
-    label: '取り消す', on: () => { if (has('setNascent')) store.setNascent(id, true); },
+  if (!store.get(id) || !isNascentSafe(id) || !has('setHold')) return;
+  closeBud(id, () => {
+    const t = store.get(id);
+    if (!t || !isNascentSafe(id)) return;
+    if (store.setHold(id, false) === false) return;
+    playSfx('add');
+    toast('「' + trim(t.text) + '」を泡にした', {
+      label: '取り消す', on: () => { if (has('setNascent')) store.setNascent(id, true); },
+    });
   });
 }
 
 function hatchHeldWithUndo(id) {
-  const t = store.get(id);
-  if (!t || !isNascentSafe(id) || !has('setHold') || !has('dayAfter')) return;
-  const until = store.dayAfter(HATCH_HOLD_DAYS);
-  if (store.setHold(id, true, until) === false) return;
-  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(until || ''));
-  toast('「' + trim(t.text) + '」を長期保留の泡にした' + (m ? '。' + Number(m[1]) + '/' + Number(m[2]) + ' に海へ戻る' : ''), {
-    label: '取り消す', on: () => { if (has('setNascent')) store.setNascent(id, true); },
+  if (!store.get(id) || !isNascentSafe(id) || !has('setHold') || !has('dayAfter')) return;
+  closeBud(id, () => {
+    const t = store.get(id);
+    if (!t || !isNascentSafe(id)) return;
+    const until = store.dayAfter(HATCH_HOLD_DAYS);
+    if (store.setHold(id, true, until) === false) return;
+    const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(String(until || ''));
+    toast('「' + trim(t.text) + '」を長期保留の泡にした' + (m ? '。' + Number(m[1]) + '/' + Number(m[2]) + ' に海へ戻る' : ''), {
+      label: '取り消す', on: () => { if (has('setNascent')) store.setNascent(id, true); },
+    });
   });
 }
 
@@ -2261,6 +2293,8 @@ function setFaceItems(face, list) {
     field.setItems(list.map(t => {
       const it = Object.assign(itemOf(t), { colors: colorsOf(t), tagNames: namesOf(t) });
       it.size = Math.round(diameterFor(it.text, dw, dh) * k);
+      /* 泡になりかけは「閉じていない泡」で描く（泡の生まれる海だけ。2026-12-10 追記） */
+      it.nascent = budMarkOf(face, face === BORN && isNascentSafe(t.id));
       return it;
     }));
   }

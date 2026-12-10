@@ -51,3 +51,10 @@ export function faceAtOf(dir, cur, o) {
   if (dir === 'down') return (o && o.down) ? 'down' : null;
   return null;
 }
+
+/* 泡になりかけの見た目（「閉じていない泡」）の印を付けるか（2026-12-10 追記）。
+   泡の生まれる海で出す泡になりかけ（store.isNascent が真）だけ。ほかの海・泡にしたあとは付けない。
+   印は js/bubble.js の makeBubble・updateBubble が item.nascent として見る */
+export function budMarkOf(face, nascent) {
+  return face === BORN && nascent === true;
+}

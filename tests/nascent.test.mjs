@@ -13,7 +13,7 @@
 
 import assert from 'node:assert/strict';
 import { mergeState, mergeState3 } from '../js/merge.js';
-import { BORN, liveFacesOf, colOfFace, faceAtOf } from '../js/seafaces.js';
+import { BORN, liveFacesOf, colOfFace, faceAtOf, budMarkOf } from '../js/seafaces.js';
 import { buildPayload, boxToState, stateToBox, encryptMove, decryptMove } from '../js/movefile.js';
 import { buildIcs } from '../js/ics.js';
 import { eligible } from '../js/suggest.js';
@@ -416,6 +416,47 @@ await test('store の様子から並びを作る: 泡にすると左へ行けな
   assert.equal(faceAtOf('left', 'center', order()), BORN);
   store.setHold('q', false);
   assert.equal(faceAtOf('left', 'center', order()), null);
+});
+
+/* ---- 泡になりかけの見た目（2026-12-10 追記。閉じていない泡）---- */
+await test('見た目の印: 泡の生まれる海の泡になりかけにだけ付く', async () => {
+  assert.equal(budMarkOf(BORN, true), true);
+  assert.equal(budMarkOf('center', true), false, '泡の生まれる海の外では付けない');
+  assert.equal(budMarkOf('sea:work', true), false);
+  assert.equal(budMarkOf('up', true), false);
+  assert.equal(budMarkOf(BORN, false), false, 'ふつうの泡には付けない');
+  assert.equal(budMarkOf(BORN, 1), false, '真偽以外は付けない');
+  assert.equal(budMarkOf(undefined, undefined), false);
+});
+
+await test('見た目の印: 泡にしたら外れ、取り消すとまた付く。長期保留で泡にしても外れる', async () => {
+  const store = await open(DOC());
+  /* sea.js の setFaceItems と同じ決め方: 泡の生まれる海に出る物（nascentItems）に、isNascent を見て付ける */
+  const marks = () => Object.fromEntries(store.nascentItems().map(t => [t.id, budMarkOf(BORN, store.isNascent(t.id))]));
+  const markOf = id => budMarkOf(BORN, store.isNascent(id));
+  assert.deepEqual(marks(), { q: true });
+  ['h', 'h0', 'c', 'w'].forEach(id => assert.equal(markOf(id), false, id + ' はふつうの泡'));
+  store.setHold('q', false);                      /* ［泡にする］ */
+  assert.equal(markOf('q'), false);
+  assert.deepEqual(marks(), {});
+  store.setNascent('q', true);                    /* 取り消す */
+  assert.equal(markOf('q'), true);
+  store.setHold('q', true, store.dayAfter(3));    /* ［長期保留で泡にする］ */
+  assert.equal(markOf('q'), false);
+});
+
+await test('見た目の印: bubble.js が item.nascent を見て .is-nascent と輪を出し、sea.js が泡の生まれる海で印を渡す', async () => {
+  const { readFileSync } = await import('node:fs');
+  const bub = readFileSync(new URL('../js/bubble.js', import.meta.url), 'utf8');
+  const sea = readFileSync(new URL('../js/screens/sea.js', import.meta.url), 'utf8');
+  const css = readFileSync(new URL('../css/bubble.css', import.meta.url), 'utf8');
+  assert.match(bub, /const bud = !!\(item && item\.nascent\)/);
+  assert.match(bub, /classList\.toggle\('is-nascent', bud\)/);
+  assert.match(bub, /if \(!bud\) node\.classList\.remove\('is-hatching'\)/, '泡にしたら変わり方の印も外す');
+  assert.match(bub, /M58\.9 5\.75 A40 40 0 1 1 25\.1 5\.75/, '見本と同じ欠けた円弧');
+  assert.match(sea, /it\.nascent = budMarkOf\(face,/, '海に渡す一件ぶんに印');
+  assert.match(css, /\.bub\.is-nascent \.skin \{/);
+  assert.match(css, /prefers-reduced-motion: reduce\)[^}]*\.bub\.is-hatching \.bud-arc/, '動きを減らす設定で変わる動きを止める');
 });
 
 console.log('\n' + pass + ' passed, ' + failed.length + ' failed');

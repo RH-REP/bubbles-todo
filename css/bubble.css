@@ -2022,3 +2022,78 @@ body.pref-hide-tags .bub-center .bc-tag-btn:not([data-special="1"]) { display: n
   .drift-ripple { display: none; }
 }
 .bub-field.is-gathering .drift-light { display: none; }   /* 並べている間（リスト）は光を出さない */
+
+/* ---------- 泡になりかけ（2026-12-10 追記。app_spec の minutes/261210_泡の生まれる海.md「追記：泡になりかけの見た目」）----------
+   見本は app_spec の mock/nursery-look-1210.html の「案 1 閉じていない泡」。泡の生まれる海で出すときだけ
+   js/bubble.js が .is-nascent を付け、膜（照り・虹色・影）の代わりに、点線の輪で上が約 50° 欠けた円（.bud-ring）と
+   ごく薄い中の塗りで描く。大きさ・漂い方・押す的はふつうの泡と同じ。
+   輪は SVG（viewBox 84）なので、太さ 1.6・点線 4 と 5 の比のまま、泡の直径に合わせて伸び縮みする。
+   輪の色は字の色（--bub-text）を 62% 残したもの＝明るい色では濃い青、暗い色では白に近い（どちらでも見える。海の色を替えても追う）。
+
+   字は少し薄く：--bub-text を 90% 残し、残りを --bg で薄める。
+   4.5 を下回らないことを確かめた（膜が無いので、地は海の色＋流れる光＋泡の生まれる海の色 16%＋中の塗り。
+   --sea-1〜3・--bg・--surface・--surface-2 を総当たりした最小値）：
+     個人の海 明 5.94:1 / 暗 4.65:1。共有の海の 5 色も 明 4.86〜6.00 / 暗 4.68〜5.53。
+   85% まで薄くすると、暗 4.18・マグマの明 4.22 で 4.5 を割るので、90% で止めた。 */
+.bub.is-nascent {
+  --bud-edge: color-mix(in srgb, var(--bub-text) 62%, transparent);
+  --bud-text: color-mix(in srgb, var(--bub-text) 90%, var(--bg));
+}
+.bub .bud-ring {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  overflow: visible; pointer-events: none;
+}
+.bub .bud-in { fill: var(--bub-fill); opacity: .55; }
+.bub .bud-arc { fill: none; stroke: var(--bud-edge); stroke-width: 1.6; stroke-dasharray: 4 5; stroke-linecap: round; }
+/* ［泡にする］で閉じる実線の輪。真上から時計回りに pathLength 100。欠けの 50° ぶん（13.89）を空けて、25° から描く */
+.bub .bud-seal { fill: none; stroke: var(--bud-edge); stroke-width: 1.6; stroke-dasharray: 86.11 13.89; stroke-dashoffset: -6.94; opacity: 0; }
+.bub.is-nascent .skin {
+  background: none; box-shadow: none; filter: none;
+  color: var(--bud-text);
+}
+.bub.is-nascent .skin::before { display: none; }
+.bub.is-nascent .tint { display: none; }   /* タグの色の膜・暗い色の veil も出さない（中は空に近く） */
+
+/* 膜の下書き。ふだんは透明。［泡にする］の後半で、ふつうの泡の膜（上の .bub .skin と同じ塗り）として現れる */
+.bub .bud-film {
+  position: absolute; inset: 0; z-index: 0; border-radius: 50%;
+  pointer-events: none; opacity: 0;
+  background:
+    radial-gradient(circle at 31% 24%, var(--bub-glow) 0%, transparent 42%),
+    radial-gradient(circle at 72% 80%, var(--irid-a) 0%, transparent 48%),
+    radial-gradient(circle at 18% 68%, var(--irid-b) 0%, transparent 46%),
+    radial-gradient(circle at 82% 26%, var(--irid-c) 0%, transparent 42%),
+    linear-gradient(125deg, transparent 32%, var(--sheen) 46%, transparent 58%),
+    radial-gradient(circle at 50% 50%, transparent 58%, var(--bub-fill) 82%),
+    var(--bub-fill);
+  box-shadow:
+    inset 0 0 0 1px var(--bub-edge-soft),
+    inset 0 -10px 16px -8px var(--irid-b),
+    inset 0 8px 14px -8px var(--bub-glow),
+    0 10px 22px -12px var(--bub-shadow);
+}
+.bub .bud-film[hidden] { display: none; }
+
+/* ［泡にする］［長期保留で泡にする］の変わり方（0.9 秒。js/screens/sea.js が .is-hatching を付け、終わってから記録を変える）：
+   点線の輪が消え、実線の輪が欠けを閉じ（〜55%）、膜が現れて（40%〜）、輪と中の塗りが膜に溶ける。動きは opacity と線の長さだけ */
+.bub.is-nascent.is-hatching { pointer-events: none; }
+.bub.is-hatching .bud-arc  { animation: bud-arc-out .9s ease-out forwards; }
+.bub.is-hatching .bud-seal { animation: bud-seal-close .9s cubic-bezier(.3,.7,.4,1) forwards; }
+.bub.is-hatching .bud-in   { animation: bud-in-out .9s ease-in forwards; }
+.bub.is-hatching .bud-film { animation: bud-film-in .9s ease-in forwards; }
+.bub.is-nascent.is-hatching .skin { color: var(--bub-text); transition: color .5s .4s; }
+@keyframes bud-arc-out { 0% { opacity: 1; } 40%, 100% { opacity: 0; } }
+@keyframes bud-seal-close {
+  0%   { opacity: 0; stroke-dasharray: 86.11 13.89; stroke-dashoffset: -6.94; }
+  20%  { opacity: 1; }
+  55%  { opacity: 1; stroke-dasharray: 100 0; stroke-dashoffset: 0; }
+  100% { opacity: 0; stroke-dasharray: 100 0; stroke-dashoffset: 0; }
+}
+@keyframes bud-in-out { 0%, 45% { opacity: .55; } 100% { opacity: 0; } }
+@keyframes bud-film-in { 0%, 40% { opacity: 0; } 100% { opacity: 1; } }
+/* 動きを減らす設定：変わる動きを出さない（sea.js も待たずに記録を変えるので、見た目は一度で切り替わる） */
+@media (prefers-reduced-motion: reduce) {
+  .bub.is-hatching .bud-arc, .bub.is-hatching .bud-seal,
+  .bub.is-hatching .bud-in, .bub.is-hatching .bud-film { animation: none; }
+  .bub.is-nascent.is-hatching .skin { transition: none; }
+}

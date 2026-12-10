@@ -1721,7 +1721,9 @@ Issue #83「ローカルへの自動バックアップ追加」（app やサー�
 - 作り: `js/store.js`（`BORN_SEA`・`isNascentT`・`isOut`・`bornSea`・`nascentItems`・`hasNascent`・`isNascent`・`setNascent`、`setHold`・`setHoldUntil` が印を外す）、
   `js/seafaces.js`（面の並び）、`js/screens/sea.js`（面 `'born'`・札・書く欄・3 つの操作）、`js/bubble.js`（詳細の段）、`js/seamap.js`（引きの札）、`js/app.js`（左のメニューからの開き先）、`css/bubble.css`（`.bc-born`）。
   テスト `node tests/nascent.test.mjs`。**まだ確かめていない**: 画面（札・なぞって入る・詳細の 3 つのボタン・書く欄・引き・空になったあと出ると面が畳まれること）はブラウザで見ていない。
-  泡になりかけの見た目（泡に代わる姿）は別に検討中で、今は泡のまま
+- **見た目**（版 2026-12-10c。決定は同じ議事録の末尾「追記：泡になりかけの見た目」、見本は `mock/nursery-look-1210.html` の案 1）: 泡の生まれる海の泡になりかけは「閉じていない泡」＝膜の代わりに、点線の輪で上が約 50° 欠けた円とごく薄い中の塗りで描き、問いの字を少し薄く載せる（字の濃さは 4.5:1 を割らない所で止めた）。
+  大きさ・漂い方・押す的はふつうの泡と同じ。［泡にする］［長期保留で泡にする］は、輪の欠けが閉じて膜が現れてから（0.9 秒）今までどおり海を移る。動きを減らす設定では変わる動きを出さない。
+  作り: 印は `js/seafaces.js` の `budMarkOf` で決め、`item.nascent` として `js/bubble.js`（`updateBubble`・`budRing`）が見る。変わり方は `js/screens/sea.js` の `closeBud`、見た目は `css/bubble.css` の `.is-nascent`・`.is-hatching`。**まだ確かめていない**: ブラウザでの見え方
 
 ## カレンダーに書き出す（.ics。2026-12-10 Issue #105。版 2026-12-10a）
 

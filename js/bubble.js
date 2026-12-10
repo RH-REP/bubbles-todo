@@ -423,6 +423,29 @@ export function makeBubble(item, opts = {}) {
   return node;
 }
 
+/* 泡になりかけの輪（2026-12-10 追記）。見本は app_spec の mock/nursery-look-1210.html の「案 1 閉じていない泡」。
+   viewBox 84 の中に、中の塗り（r39）・点線の輪（r40 の円弧。上の 50° が欠けている）・
+   ［泡にする］で閉じる実線の輪（.bud-seal。ふだんは透明）。決まった字だけで、利用者の文字列は入れない */
+const SVG_NS = 'http://www.w3.org/2000/svg';
+function budRing() {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'bud-ring');
+  svg.setAttribute('viewBox', '0 0 84 84');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('focusable', 'false');
+  const mk = (tag, cls, attrs) => {
+    const e = document.createElementNS(SVG_NS, tag);
+    e.setAttribute('class', cls);
+    Object.keys(attrs).forEach(k => e.setAttribute(k, attrs[k]));
+    svg.appendChild(e);
+  };
+  mk('circle', 'bud-in', { cx: 42, cy: 42, r: 39 });
+  mk('path', 'bud-arc', { d: 'M58.9 5.75 A40 40 0 1 1 25.1 5.75' });
+  /* 真上から時計回りに一周（pathLength 100）。欠け 50° ＝ 13.9 */
+  mk('circle', 'bud-seal', { cx: 42, cy: 42, r: 40, pathLength: 100, transform: 'rotate(-90 42 42)' });
+  return svg;
+}
+
 /* 作り直さずに中身だけ合わせる。再描画のたびに DOM を捨てないため */
 export function updateBubble(node, item, opts = {}) {
   if (!node) return node;
@@ -574,6 +597,30 @@ export function updateBubble(node, item, opts = {}) {
   }
   if (glow) glow.hidden = !lit;
   node.classList.toggle('is-lit', lit);
+  /* ---- 泡になりかけ（2026-12-10 追記。app_spec の minutes/261210_泡の生まれる海.md「追記：泡になりかけの見た目」）----
+     item.nascent なら、膜の代わりに「閉じていない泡」（点線の輪で上が約 50° 欠けた円と、ごく薄い中の塗り）。
+     印を付けるのは泡の生まれる海だけ（js/screens/sea.js が js/seafaces.js の budMarkOf で決めて渡す）。
+     大きさ・漂い方・押す的は変えない。輪は SVG の viewBox で描くので、太さと点線の間隔は直径に比例する。
+     ［泡にする］の変わり方は .is-hatching（sea.js が付ける。見た目は css/bubble.css） */
+  const bud = !!(item && item.nascent);
+  let ring = node.querySelector(':scope > .wob > .bud-ring');
+  if (bud && !ring) {
+    ring = budRing();
+    const wob = node.querySelector(':scope > .wob');
+    if (wob) wob.insertBefore(ring, wob.firstChild);
+  }
+  if (ring) { if (bud) ring.removeAttribute('display'); else ring.setAttribute('display', 'none'); }
+  /* 膜の下書き（.bud-film）。ふだんは見えず、［泡にする］の変わり方の後半で膜として現れる。字（.tx）より下 */
+  let film = node.querySelector(':scope > .wob > .skin > .bud-film');
+  if (bud && !film) {
+    film = el('span', 'bud-film');
+    film.setAttribute('aria-hidden', 'true');
+    const skin = node.querySelector(':scope > .wob > .skin');
+    if (skin) skin.insertBefore(film, skin.firstChild);
+  }
+  if (film) film.hidden = !bud;
+  node.classList.toggle('is-nascent', bud);
+  if (!bud) node.classList.remove('is-hatching');
   /* ---- 担当（共有の記録 v1.2。2026-11-18）----
      共有の海の泡に、担当の人の名前の頭 1 字を右下の小さな丸に。自分が担当なら縁を太くする（is-mine）。
      終えた泡には、終えた人の頭 1 字に ✓。預け先に whoMark が無い版・共有でない海では出ない */
@@ -594,6 +641,7 @@ export function updateBubble(node, item, opts = {}) {
   if (kNote) label += '、' + kNote;
   if (fresh) label += '、新しいコメントあり';
   if (lit) label += '、輝いている';
+  if (bud) label += '、泡になりかけ';
   if (pin) label += pin === 'key' ? '、今日大事なこと' : '、先に済ませる';
   node.setAttribute('aria-label', q ? label + '、区分: ' + QUADRANTS[q].name : label);
   node.dataset.id = item.id;
