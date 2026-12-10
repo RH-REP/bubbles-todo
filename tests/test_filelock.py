@@ -6,12 +6,14 @@
 足した数が1つも消えないことを見る。錠が無いと、版を確かめてから書くまでの間に割り込まれて、足した数が消えうる。
 """
 import json
+import os
 import subprocess
 import sys
 import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -76,6 +78,36 @@ class FileLockTest(unittest.TestCase):
                 pass
         with lock:      # 外したあとにもう一度取れる
             pass
+
+
+class WindowsLockTest(unittest.TestCase):
+    """fcntl の無い OS（Windows）の道。msvcrt を偽物に差し替え、錠を取るまで待つこと・外すことを見る（2026-12-10）"""
+
+    def test_uses_msvcrt_when_no_fcntl(self):
+        sys.path.insert(0, str(ROOT))
+        import filelock
+        calls = []
+
+        class FakeMsvcrt:
+            LK_UNLCK, LK_NBLCK = 0, 2
+            busy = 2                     # はじめの 2 回はほかのプロセスが持っている
+
+            def locking(self, fd, mode, n):
+                calls.append((mode, n, os.lseek(fd, 0, os.SEEK_CUR)))
+                if mode == self.LK_NBLCK and self.busy:
+                    self.busy -= 1
+                    raise OSError(36, 'Resource deadlock avoided')
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(filelock, 'fcntl', None), \
+                mock.patch.object(filelock, 'msvcrt', FakeMsvcrt()), mock.patch.object(filelock, 'WIN_RETRY', 0):
+            lock = filelock.DirLock(Path(d) / '.lock-w')
+            with lock:
+                with lock:              # 入れ子では取り直さない
+                    pass
+                self.assertTrue((Path(d) / '.lock-w').exists())
+            self.assertIsNone(lock._fd)
+        self.assertEqual([c[0] for c in calls], [2, 2, 2, 0])    # 2 回待って取り、1 回外す
+        self.assertTrue(all(n == 1 and pos == 0 for _, n, pos in calls))
 
 
 if __name__ == '__main__':

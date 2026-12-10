@@ -220,6 +220,18 @@ class MachineKeyTest(unittest.TestCase):
         self.assertIn('印 ' + mark, self.cli('machine-list')[1], 'machine-list に同じ印が出ない')
         self.assertEqual(self.req('GET', '/api/data', key)[0], 200, '書いた鍵で入れない')
 
+    def test_key_file_without_fchmod(self):
+        """Windows には os.fchmod が無い。無くても鍵のファイルを書ける（2026-12-10）"""
+        kf = self.dir / 'win' / 'bubble_key.txt'
+        saved = os.fchmod
+        del os.fchmod
+        try:
+            code, _ = self.cli('machine-add', 'gantt', '--space', 'me', '--key-file', str(kf))
+        finally:
+            os.fchmod = saved
+        self.assertEqual(code, 0)
+        self.assertRegex(kf.read_text(encoding='utf-8').strip(), r'^bm_[A-Za-z0-9_-]{43}$')
+
     def test_key_file_does_not_overwrite_and_leaves_no_orphan_key(self):
         kf = self.dir / 'k.txt'
         kf.write_text('前の中身\n', encoding='utf-8')

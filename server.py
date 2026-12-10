@@ -2002,7 +2002,8 @@ def write_key_file(path: Path, key: str):
     finally:
         os.umask(old)
     with os.fdopen(fd, 'w', encoding='utf-8') as f:
-        os.fchmod(f.fileno(), 0o600)
+        if hasattr(os, 'fchmod'):     # Windows には無い（作るときの 0o600 で足りる）
+            os.fchmod(f.fileno(), 0o600)
         f.write(key + '\n')
         f.flush()
         os.fsync(f.fileno())

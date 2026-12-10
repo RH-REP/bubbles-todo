@@ -1,0 +1,3 @@
+# Windows のバッチは CRLF で取り出す（cmd が LF だけの行を読み違えることがあるため）
+*.bat text eol=crlf
+*.cmd text eol=crlf

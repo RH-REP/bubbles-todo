@@ -2142,6 +2142,13 @@ Issue #105「Googleカレンダーへのエクスポート機能ある？ なけ
 | `.env` | Android ビルド用の実値（あれば。`.gitignore` で除外） |
 | `.claude/` | ローカルの Claude Code 設定（あれば。`.gitignore` で除外） |
 
+## Windows で使う
+
+- 要るもの: Python 3.10 以上（python.org の配布か Microsoft Store の Python。python.org の配布なら、入れるときに「Add python.exe to PATH」に印を付ける）。画面はブラウザで開く。
+- 起動: `start.bat` をダブルクリック（`update.bat` があれば、起動の前に最新を取り込む）。`start_win.py` が `start.command` と同じく、空いているポート（8931 から。環境変数 `BUBBLE_TODO_PORT` で変えられる）で `server.py` を記録の置き場 `data/` を付けて起こし、ブラウザを開く。止めるときはそのウインドウで Ctrl+C。
+- 同じ置き場を書く 2 つのプロセスの錠は、Windows では `msvcrt` で取る（Mac・Linux は今までどおり `flock`。`filelock.py`）。
+- Windows で使えない機能: 公開サーバーの形の手順（`server-setup` などの sh、Caddy、systemd）は Linux 用。ファイルの権限（600・700）は Windows では効かないので、合言葉 `data/token.txt` は自分だけが使う PC に置く。
+
 ## 枝の扱い（2026-11-07。利用者の指示 Issue #20）
 
 ふだんの作業は `main` にじかに積む（利用側の clone とサーバーは `main` を `git pull --ff-only` で取り込む）。
