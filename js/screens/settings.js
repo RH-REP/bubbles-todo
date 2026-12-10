@@ -47,6 +47,7 @@ import { replaceState, addState } from '../merge.js';
 import { collectApps, deliverApps } from '../appbundles.js';
 import { folderBackup, folderBackupSupported, openBackup, encryptedHead, backupFileName, buildBackup } from '../folderbackup.js';
 import { localBackup, localBackupSupported, KEEP as LOCAL_KEEP } from '../localbackup.js';
+import { buildIcs, icsFileName } from '../ics.js';
 import {
   hasKey, isKeyLocked, isKeyPlain, keyTail, keyLock, keyOpen, lockNow, saveKeyLocked, lockPlainKey, removeKey, getModelChoice, setModel, setCustomModel, validModelName, modelsFor, askFull,
   PROVIDER_IDS, getProvider, setProvider, providerInfo, providerLabel, canSearch,
@@ -568,6 +569,7 @@ export default {
       '・フォルダ（自動）… もしものための保険。選んだフォルダに、開いている間ずっと自動で書く（記録だけ。鍵は入らない）。読み込むときは「ファイル」から選ぶ。',
       '・この端末（自動）… app やサーバーの更新で記録が消えたときの保険。入れておくと、開いたときと1日1回、この端末の中に残す（新しいほうから ' + LOCAL_KEEP + ' つ。どのブラウザでも使える。既定は切ってある）。端末やブラウザのデータを消すと一緒に消える。',
       chainOn ? '・ブロックチェーン… 端末もフォルダも失くしたときの保険。押したときだけ書く（手数料が掛かる）。いつも暗号化する。' : '',
+      '・カレンダー（.ics）… バックアップではない。日付のある泡を、Google カレンダーなどが取り込めるファイルにする（書き出すだけ。読み込めない）。',
       '読み込むときは、上書き（今の記録をサーバーに控えてから、読み込んだもので丸ごと置き換える）か、追加（今の記録に追加する。記録ごとに新しいほうが残る）かを聞く。',
       '・サーバーのバックアップ… ログインしていれば、［今バックアップを取る］でサーバーに保存する（新しい 30 個まで）。下の「バックアップ」の一覧から戻す。',
     ].filter(Boolean).forEach(t => gSave.appendChild(el('p', 'note', t)));
@@ -692,6 +694,7 @@ export default {
     outChoice.add('local', 'この端末（自動）', [localBox('out')]);   /* Issue #83 */
     outChoice.add('server', 'サーバー', [serverPane('out')]);
     if (chainOn) outChoice.add('chain', 'ブロックチェーン', [chainPane('out')]);
+    outChoice.add('calendar', 'カレンダー（.ics）', [calendarBox()]);   /* Issue #105。バックアップではない（読み込む側には無い） */
     /* --- 読み込む（フォルダに自動で書いたものは「ファイル」から選ぶ）--- */
     inChoice.add('file', 'ファイル', [fileFormats('in')]);
     inChoice.add('local', 'この端末', [localBox('in')]);   /* Issue #83 */
@@ -1541,6 +1544,77 @@ function folderBox() {
     } catch (e) {
       toast('切り替えられなかった: ' + ((e && e.message) || e));
     } finally { encBtn.disabled = false; paint(); }
+  });
+  return wrap;
+}
+
+/* カレンダーのファイル（.ics）に書き出す（2026-12-10 Issue #105「Googleカレンダーへのエクスポート」。形と欄の対応は js/ics.js）。
+   いま開いている海の、日付のある泡を終日の予定にする。app はファイルを作るだけで、どこへも送らない（取り込むのは利用者の手で）。
+   バックアップではないので、このファイルからは読み込めない */
+function calendarBox() {
+  const wrap = el('div', 'tags');
+  wrap.appendChild(el('h3', null, 'カレンダーに書き出す（Google カレンダーなど）'));
+  wrap.appendChild(el('p', 'note',
+    'いま開いている海の、日付のある泡を、カレンダーの app が取り込めるファイル（.ics）にする。app からカレンダーへ直に送ることはしない（ファイルを作るだけ）。'
+    + 'バックアップではない（このファイルから app へは読み込めない）。'));
+  wrap.appendChild(el('p', 'note',
+    '何がどこに入るか: 名前 → 予定の題。やる日 → その日の終日の予定。期間 → 始めの日から終わりの日までの予定。くりかえし → くりかえす予定。'
+    + 'カレンダーに置き場の無いもの（作業記録・リンク・タグ・見当・急ぐ・大事）は、予定の「説明」に字で入る。'
+    + '泡は時刻を持たないので、どれも終日の予定。日付の無い泡は出せない（出したい泡には、泡の盤の「日付」でやる日か期間を付ける）。'));
+  wrap.appendChild(el('p', 'note',
+    'Google カレンダーに入れる手順（パソコンのブラウザで。スマホの app からは取り込めない）: '
+    + '1. Google カレンダーの左の「他のカレンダー」の ＋ →「新しいカレンダーを作成」で、専用のカレンダー（例: bubbles）を作る。'
+    + '2. 右上の歯車 →「設定」→「インポート / エクスポート」で、保存したファイルを選び、追加先に 1 のカレンダーを選んで「インポート」。'
+    + '取り込んだあとで app の泡を変えても、カレンダーは変わらない。入れ直すときは、専用のカレンダーを消して作り直すと二重にならない。'));
+  const cb = (text, checked) => {
+    const lb = el('label', 'setrow');
+    const c = document.createElement('input');
+    c.type = 'checkbox';
+    c.checked = !!checked;
+    lb.appendChild(c);
+    lb.appendChild(document.createTextNode(' ' + text));
+    wrap.appendChild(lb);
+    return c;
+  };
+  const detailCb = cb('説明に作業記録とリンクを入れる（外すと、題と印だけ）', true);
+  const doneCb = cb('完了した泡も入れる（題の頭に ✓）', false);
+  const pastCb = cb('過ぎた日・終わった期間も入れる', false);
+  const row = el('div', 'row');
+  row.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px';
+  const save = el('button', 'btn', 'カレンダーのファイルを保存する');
+  save.type = 'button';
+  row.appendChild(save);
+  wrap.appendChild(row);
+  const line = el('p', 'note');
+  line.setAttribute('aria-live', 'polite');
+  wrap.appendChild(line);
+  save.addEventListener('click', () => {
+    const names = new Map(store.tags().map(t => [t.id, t.name]));
+    const now = Date.now();
+    const res = buildIcs(store.all(), {
+      now, done: doneCb.checked, past: pastCb.checked, detail: detailCb.checked,
+      name: 'bubbles（' + seaName(store.space()) + '）', tagName: id => names.get(id) || '',
+    });
+    const left = (res.noDate ? '日付の無い泡 ' + res.noDate + ' つは入れていない。' : '')
+      + (res.pastOnly ? '過ぎた日だけの泡 ' + res.pastOnly + ' つは入れていない。' : '');
+    if (!res.events) { line.textContent = '書き出せる泡が無い（日付のある泡が無い）。' + left; return; }
+    line.textContent = '泡 ' + res.used + ' つを、予定 ' + res.events + ' 件にした。' + left;
+    const name = icsFileName(now);
+    const blob = new Blob([res.ics], { type: 'text/calendar;charset=utf-8' });
+    /* 指で触る端末は共有シート（ファイルの app などへ保存できる）。断られたら、ふつうのダウンロード */
+    let file = null;
+    try { file = new File([blob], name, { type: 'text/calendar' }); } catch (e) { file = null; }
+    if (file && navigator.canShare && navigator.share && touchDevice()) {
+      let ok = false;
+      try { ok = navigator.canShare({ files: [file] }); } catch (e) { ok = false; }
+      if (ok) {
+        navigator.share({ files: [file], title: name })
+          .then(() => toast('保存した（' + name + '）'))
+          .catch(e => { if (e && e.name === 'AbortError') toast('保存をやめた'); else download(blob, name); });
+        return;
+      }
+    }
+    download(blob, name);
   });
   return wrap;
 }
