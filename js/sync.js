@@ -376,6 +376,9 @@ async function syncOnce() {
     if (put.status === 401) throw new Error('パスワードが違う');
     /* 2026-11-18: 見るだけ（viewer）の海には書けない。この端末の変更はこの端末にだけ残る */
     if (put.status === 403) throw new Error('見るだけの海なので、この端末の変更はサーバーに送らない');
+    /* 記録が受け取る大きさの上限（server.py の MAX_BODY・前段の Caddy。4MB）を超えた（2026-12-16 Issue #107）。
+       前は「サーバーに書けなかった（413）」で、理由が読めなかった。この端末の記録はそのまま残る */
+    if (put.status === 413) throw new Error('記録が大きすぎて、サーバーに送れない（1つの海で 4MB まで）。この端末の記録は残っている');
     throw new Error('サーバーに書けなかった（' + put.status + '）');
   }
   throw new Error('ほかの端末と書き込みが重なり続けた');
