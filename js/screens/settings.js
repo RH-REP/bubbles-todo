@@ -266,6 +266,8 @@ export default {
       tagBox.appendChild(el(
         'p', 'note',
         'タグは泡に付ける印。ここでは名前を直す・追加する・消す・隠すをする。'
+        + '名前を直すには、下線のある名前を押して書き換える（Enter か、欄の外を押すと決まる。付いている泡はそのまま）。'
+        + '最初からあるタグ（今日・きっかけ・すきま・長期保留・完了）の名前は変えられない。'
         + '「隠す」を押したタグは、フィルターと、泡に付けるタグの並びに出なくなる（消さないので、付いている泡からは外れない。「出す」で戻る）。'
         + 'タグを画面の横一列に並べる・外す・並べ替えるのは、画面を長押しして出る引きから。'
         + '上（長期保留）と下（完了）は動かせない。'
@@ -996,11 +998,24 @@ function renderTags(list) {
       nm.type = 'text';
       nm.className = 'tagname';
       nm.value = tag.name;
-      nm.setAttribute('aria-label', tag.name + ' の名前');
+      /* 2026-12-16 Issue #106「タグの名前変更できるようにできる？」: 前からここで書き換えられたが、
+         欄に枠も下線も無く、変えられない名前（素の文字）と見分けがつかなかった。
+         下線（stub.css の input.tagname）と、押したときの案内・変えたあとの知らせを足す */
+      nm.setAttribute('aria-label', tag.name + ' の名前（書き換えられる）');
+      nm.title = '名前を書き換えられる（Enter か、欄の外を押すと決まる）';
+      nm.enterKeyHint = 'done';
       const save = () => {
         const v = nm.value.trim();
         if (!v) { nm.value = tag.name; return; }   /* 空の名前は作らせない */
-        if (v !== tag.name) store.renameTag(tag.id, v);
+        if (v === tag.name) { nm.value = v; return; }
+        const old = tag.name;
+        if (!store.renameTag(tag.id, v)) { nm.value = old; return; }
+        /* この行が持つ写しも新しい名前にする。古いままだと、続けて元の名前へ戻したときに
+           「変わっていない」と読んで保存しなかった */
+        tag.name = v;
+        nm.value = v;
+        nm.setAttribute('aria-label', v + ' の名前（書き換えられる）');
+        toast('「' + old + '」を「' + v + '」に変えた');
       };
       nm.addEventListener('blur', save);
       nm.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') nm.blur(); });

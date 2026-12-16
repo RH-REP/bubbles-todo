@@ -97,6 +97,13 @@
   flex: 1; min-width: 0; font: inherit; font-size: 14px; color: var(--text);
   background: transparent; border: 0; padding: 10px 2px; min-height: 44px;
 }
+/* 書き換えられる名前には下線を引く（2026-12-16 Issue #106）。枠も線も無いと、
+   変えられない名前（素の文字）と見分けがつかず、書き換えられることに気づけなかった。
+   欄の高さ（44px）は押しやすさのために残すので、線は字のすぐ下に背景で引く */
+.stub input.tagname {
+  cursor: text;
+  background: linear-gradient(var(--line-strong), var(--line-strong)) left 2px bottom 9px / calc(100% - 4px) 1px no-repeat;
+}
 .stub input.tagname:focus-visible { outline: 2px solid var(--bub-edge); outline-offset: -2px; border-radius: 6px; }
 /* 特別なタグは名前を変えられない。**薄くしない**（レビューの指摘）——
    薄いとユーザーのタグだけが「生きている」ように見え、こちらが無効に読める。
