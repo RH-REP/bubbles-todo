@@ -957,6 +957,13 @@ function buildCenterPanel(id, ariaLabel, onStart, actions, runAction, info) {
      焦点が外れた直後のそれで盤を閉じないよう、少しの間は「打っている最中」とみなす */
   let typedAt = 0;
   root.addEventListener('focusout', ev => { if (isEditableEl(ev.target)) typedAt = Date.now(); });
+  /* 欄に指が触れた時点から「打っている最中」とみなす（2026-12-17 Issue #108）。
+     iPhone は欄に焦点が入る前にページを動かす（scroll・resize が飛ぶ）ことがあり、
+     画面がずれていると、その揺れで盤が閉じ、欄が消えてキーボードが出なかった */
+  root.addEventListener('pointerdown', ev => {
+    const t = ev.target && ev.target.closest ? ev.target.closest('input, textarea, [contenteditable]') : null;
+    if (t && isEditableEl(t)) typedAt = Date.now();
+  }, true);
 
 
   const a = centerAdapter;

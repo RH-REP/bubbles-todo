@@ -1615,6 +1615,7 @@ iPhone の Safari（と Chrome 108 からの Android）は、キーボードが�
 
 - 字を打つ欄に焦点があり、`visualViewport.height` が画面より 120px を超えて縮んでいる間だけ `html.kb-open` を付ける（`js/boot-dvh.js` の ■3）
 - その間は枠を見えている所の高さ・位置（`--kb-h`・`--kb-top`）に `position: fixed` で固定し、ページ全体もその高さにして、下タブを畳む（`css/base.css`）
+- ほかの app へ切り替えるとき（2026-12-17 Issue #108。版 2026-12-17a）: 裏へ回る（`visibilitychange` の hidden・`pagehide`）と、字を打つ欄の焦点を外し（書いた字は欄に残る）、`kb-open` とページのずれ（`scrollY`）を戻す。前へ戻ったら、すぐ・0.3 秒・0.8 秒に測り直し、キーボードが出ていなければページのずれも戻す（`js/boot-dvh.js` の ■4）。盤は、中の欄に指が触れた時点から「打っている最中」とみなし、焦点が入る前の画面の揺れでは閉じない（`js/bubble.js` の `typedAt`）
 - まだ確かめていない: 本物の iPhone（Safari とホーム画面アプリ）・Android での見え方
 
 ## 使い方の記事

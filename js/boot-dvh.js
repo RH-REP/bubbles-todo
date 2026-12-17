@@ -76,12 +76,42 @@
     }
   }
   function checkKbSoon() { clearTimeout(kbTimer); kbTimer = setTimeout(checkKb, 60); }
+
+  /* ■ 4. ほかの app へ切り替えて戻ったとき（2026-12-17 Issue #108）
+     iPhone SE2 で、泡を書いたあと（海の下の欄に焦点・キーボードが出たまま）ほかの app へ移って戻ると、
+     キーボードの所だけ画面がずれ、泡を開いて作業記録を触るとキーボードが出ずに盤が閉じることがあった。
+     裏へ回る間は見えている所の大きさの知らせが来ないことがあり、kb-open・枠の位置（--kb-top）・
+     ページのずれ（scrollY）がキーボードの出ていたときのまま残る、とみる（推定。実機では確かめていない）。
+     そこで、裏へ回るときに欄の焦点を外して（書いた字は欄に残る）枠を戻し、
+     前へ戻ったら何度か測り直して、キーボードが出ていなければページのずれも戻す。 */
+  function resetKb() {
+    if (root.classList.contains('kb-open')) root.classList.remove('kb-open');
+    if (window.scrollY) window.scrollTo(0, 0);
+  }
+  function settleKb() {
+    checkKb();
+    if (!root.classList.contains('kb-open') && !isEditable(document.activeElement) && window.scrollY) {
+      window.scrollTo(0, 0);
+    }
+  }
+  function onHide() {
+    var ae = document.activeElement;
+    if (isEditable(ae)) { try { ae.blur(); } catch (e) { /* 外せなくても枠は戻す */ } }
+    resetKb();
+  }
+  function onShow() {
+    [0, 300, 800].forEach(function (ms) { setTimeout(settleKb, ms); });
+  }
+
   if (window.visualViewport) {
     window.visualViewport.addEventListener('resize', checkKb);
     window.visualViewport.addEventListener('scroll', checkKb);
     /* 焦点が欄から欄へ移るときは、いったん外れてすぐ入る。少し待ってから見る */
     document.addEventListener('focusin', checkKbSoon);
     document.addEventListener('focusout', checkKbSoon);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) onHide(); else onShow(); });
+    window.addEventListener('pagehide', onHide);
+    window.addEventListener('pageshow', onShow);
   }
 
   if (noDvh) setH();
