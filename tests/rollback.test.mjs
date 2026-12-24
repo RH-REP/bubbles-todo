@@ -120,7 +120,11 @@ function fakeCaches() {
     if (!boxes.has(name)) boxes.set(name, new Map());
     const m = boxes.get(name);
     return {
-      match: async r => (m.has(keyOf(r)) ? m.get(keyOf(r)).clone() : undefined),
+      /* 本物と同じく、? の付いた住所のままでは当たらない（箱には ? の無い住所で入る） */
+      match: async r => {
+        const u = new URL(typeof r === 'string' ? r : r.url, SCOPE);
+        return !u.search && m.has(u.href) ? m.get(u.href).clone() : undefined;
+      },
       put: async (r, res) => { m.set(keyOf(r), res.clone()); },
       delete: async r => m.delete(keyOf(r)),
       keys: async () => [...m.keys()].map(url => ({ url })),
@@ -165,7 +169,8 @@ function loadSW(version, env) {
   });
   self.BubblesRollback = undefined;
   ctx.self = self;
-  vm.runInContext(SW_SRC.replace(/const VERSION = '[^']+'/, "const VERSION = '" + version + "'"), ctx);
+  vm.runInContext(SW_SRC.replace(/const VERSION = '[^']+'/, "const VERSION = '" + version + "'")
+    .replace(/const REFILL_WAIT_MS = \d+/, 'const REFILL_WAIT_MS = 0'), ctx);   /* 待たずに試す */
   const life = async type => { let p; handlers[type]({ waitUntil: x => { p = x; } }); await p; };
   const fetchEv = async (url, init = {}) => {
     let p = null;
@@ -278,6 +283,14 @@ test('sw.js: 箱が欠けていたら、つながっているときに開いた�
 test('sw.js: サーバーが別の版を配っているときは埋めない（新しいファイルを古い箱に混ぜない）', async () => {
   const sw = await brokenBox('2026-12-25a');
   await assert.rejects(sw.fetch('/js/app.js'));
+});
+
+test('sw.js: ? の付いた住所でも箱から出す。箱の中を総当たりする ignoreSearch は使わない（起動の速さ）', async () => {
+  const env = fakeCaches();
+  const sw = await upTo(V, env);
+  env.serverFetch = async () => { throw new TypeError('網が無い'); };
+  assert.equal(await (await sw.fetch('/js/app.js?x=1')).text(), 'app ' + V);
+  assert.ok(!/ignoreSearch:\s*true/.test(SW_SRC.replace(/\/\*[\s\S]*?\*\//g, '')));
 });
 
 test('boot-edition.js: 移す先の住所にいるのに index.html が出たとき（ネットが無い）は、移すのをくり返さない', () => {

@@ -39,7 +39,7 @@
 
 /* 直したら上げる。上げないと利用者には古い版が出続ける。
    画面の左上にも出すので、js/version.js も同じ値にする（tests/version.test.mjs が見る） */
-const VERSION = '2026-12-24a';
+const VERSION = '2026-12-24b';
 const CACHE = 'bubbles-' + VERSION;
 
 /* previousVersion・injectScript・META_CACHE・PIN_PATH（前の版に戻す。Issue #21） */
@@ -202,7 +202,7 @@ async function holdingNow() {
    2026-11-24（Issue #96。2 度、新しい CSS と古い JS が混ざって届いた）：配信の途中の写し（GitHub Pages の CDN など。
    ファイルごとに数分古いことがある）は cache: 'reload' では飛ばせないので、住所に ?v=版 を付けて取る
    （写しは住所ごとに持つので、新しい住所は元から取り直される）。箱には ?v= の無い住所で入れる
-   （取り出しは ignoreSearch で引き、入口の './index.html' もそのまま引ける）。1 つでも取れなければ入れ替えない（addAll と同じ） */
+   （取り出しは ? を落とした住所で引き、入口の './index.html' もそのまま引ける）。1 つでも取れなければ入れ替えない（addAll と同じ） */
 const bust = (u) => u + (u.indexOf('?') < 0 ? '?' : '&') + 'v=' + encodeURIComponent(VERSION);
 /* 2026-11-25（利用者の指示「最新の版を確認しても、11-24 version になる。サーバーは 0dbdc7a」）：
    公開のサーバー（Caddy の後ろ）へ約 100 本を一度に取りに行くと、ときどき何本かが返事のないまま止まり、
@@ -273,6 +273,7 @@ async function serverIsSame() {
     return res.ok && text.indexOf("'" + VERSION + "'") >= 0;
   } finally { clearTimeout(tm); }
 }
+const REFILL_WAIT_MS = 5000;   /* 画面を開いてから箱を見るまで */
 let refilling = null;   /* 同時に 1 つだけ */
 function refill() {
   if (!refilling) {
@@ -381,12 +382,19 @@ self.addEventListener('fetch', (ev) => {
   if (isApi) return;
 
   /* 画面を開くたびに、箱が欠けていないかを見て埋める（画面を出すのは待たせない。Issue #109） */
-  if (req.mode === 'navigate') ev.waitUntil(refill().catch(() => { /* 次に開いたときに */ }));
+  if (req.mode === 'navigate') {
+    /* 起動の読み込みと重ならないよう、少し待ってから見る（「起動が遅く感じる」。Issue #109 の返事） */
+    ev.waitUntil(new Promise((r) => setTimeout(r, REFILL_WAIT_MS)).then(refill).catch(() => { /* 次に開いたときに */ }));
+  }
 
+  /* 箱には ? の無い住所で入れてあるので、? を落とした住所でそのまま引く。
+     前は match(req, { ignoreSearch: true }) で引いていた。この形は箱の住所を順に見比べるので、
+     起動のときの約 100 本のファイルごとに、箱の約 100 件を見ることになる（2026-12-24 Issue #109 の返事「起動が遅く感じる」） */
+  const plain = url.origin + url.pathname;
   ev.respondWith((async () => {
     const pin = await readPin(req.mode === 'navigate');
     if (pin) {
-      const old = await (await caches.open('bubbles-' + pin)).match(req, { ignoreSearch: true });
+      const old = await (await caches.open('bubbles-' + pin)).match(plain);
       if (old) {
         if (req.mode === 'navigate' || /\/(index\.html)?$/.test(url.pathname)) {
           const html = RB.injectScript(await old.text(), pin, VERSION);
@@ -399,7 +407,7 @@ self.addEventListener('fetch', (ev) => {
       /* 前の版の箱に無いもの（js/rollback.js など）は、今の版の箱から */
     }
     const box = await caches.open(CACHE);
-    const hit = await box.match(req, { ignoreSearch: true });
+    const hit = await box.match(plain);
     if (hit) return hit;
     try {
       return await fetch(req);
