@@ -69,6 +69,17 @@ await test('新しい空の端末と合わせても、前からの記録（印�
   assert.equal(m.doc.tags.find(t => t.id === 'work').name, '本業', '改名したほうが残る');
 });
 
+await test('未送信の数は、記録を写さずに数えても、丸ごと写して数えたときと同じ（Issue #109）', async () => {
+  const s = await open(null, D1);
+  s.add('前に送った');
+  setNow(D1 + 1000);
+  s.add('まだ1');
+  s.add('まだ2');
+  const old = since => Object.entries(s.exportState().stamps).filter(([k, v]) => k.startsWith('todo:') && Number(v[0]) > since).length;
+  assert.equal(s.newerTodoCount(D1 + 500), 2);
+  [0, D1 + 500, D1 + 5000].forEach(t => assert.equal(s.newerTodoCount(t), old(t)));
+});
+
 await test('別々の端末で足した項目は両方残る。同じ項目は新しく書き換えたほうが残る', async () => {
   const a = await open(null, D1);
   const id = a.add('牛乳').id;

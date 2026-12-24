@@ -556,13 +556,9 @@ export const sync = {
   /* まだ送っていない泡の数（2026-11-18「個人はオフラインでも使える」）。最後に合わせた時刻より新しい印の泡。
      合わせていない間（オフライン・ログインしていない）に書いた分。つながって合わせると 0 に戻る */
   pending() {
-    const seen = readSeen() || 0;
-    let n = 0;
-    try {
-      const st = store.exportState();
-      Object.entries((st && st.stamps) || {}).forEach(([k, v]) => { if (k.startsWith('todo:') && Array.isArray(v) && Number(v[0]) > seen) n++; });
-    } catch (e) { return 0; }
-    return n;
+    /* 前は store.exportState()（記録を丸ごと写す）で数えていた。js/space.js の paint は画面の中が変わるたびに呼ぶので、
+       つながっていない間だけ、起動と動きが重くなっていた（2026-12-24 Issue #109 の返事「ネット繋がってない時だけ、起動遅くなる」） */
+    try { return store.newerTodoCount(readSeen() || 0); } catch (e) { return 0; }
   },
   /* 読むだけかを決め直す（2026-11-18。/api/me で役割が変わったとき。js/app.js・seapanel.js） */
   relock() { store.setReadOnly((status.state !== 'syncing' && guestLocked(status.state)) || viewerLock()); },

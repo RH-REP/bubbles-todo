@@ -472,7 +472,8 @@ function paint() {
   stateEl.classList.toggle('is-off', st.state === 'error' || st.state === 'outdated');
   /* 言葉は 2026-11-17 Issue #79 の返事で「合わせた」→「やりとり済み」などにした（設定の「サーバーとやりとりした」とそろえる。
      「同期」は共有の海の［🔑 同期］だけに使う）。まだ送っていない泡の数（つながったら送る）は 2026-11-19 の版から */
-  /* 数えるのは出すときだけ（pending は記録を丸ごと写して数える。やりとり済みのときは出さないので数えない。2026-12-05 Issue #102） */
+  /* 数えるのは出すときだけ（やりとり済みのときは出さないので数えない。2026-12-05 Issue #102）。
+     ここは画面の中が変わるたびに走るので、重いことをしない（pending は印だけを見て数える。2026-12-24 Issue #109） */
   const n = (st.state !== 'ok' && typeof sync.pending === 'function') ? sync.pending() : 0;
   const unsent = n > 0 && st.state !== 'ok' ? '未送信 ' + n : '';
   if (st.state === 'ok') stateText('やりとり済み', hhmm(st.at));

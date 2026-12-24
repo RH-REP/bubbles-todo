@@ -3808,6 +3808,16 @@ export const store = {
     return JSON.parse(JSON.stringify({ doc: docOf(), stamps }));
   },
 
+  /* since（epoch ms）より新しい印の付いた泡の数。印だけを見て、記録は写さない。
+     画面が何度も数えるので（js/space.js の paint）、exportState を通さない（2026-12-24 Issue #109 の返事） */
+  newerTodoCount(since) {
+    let n = 0;
+    for (const k in stamps) {
+      if (k.startsWith('todo:') && Array.isArray(stamps[k]) && Number(stamps[k][0]) > since) n++;
+    }
+    return n;
+  },
+
   /* 合わせた状態 { doc, stamps } で、いまの状態を置き換える。
      印はそのまま受け取る（ここで付け直すと、受け取っただけの記録が「今書き換えた」ことになる）。
      読み込みと同じ正規化を通すので、壊れた記録は落ちる */
