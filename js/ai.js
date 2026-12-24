@@ -283,7 +283,6 @@ export function exampleModel(p) {
 }
 
 const ANTHROPIC_VERSION = '2023-06-01';
-const MAX_TOKENS = 1024;
 
 /* 平文の箱（前からの置き方）。鍵をかけたキーは js/aikey.js の暗号文の箱にあり、ここでは見えない */
 export function getKey(p) { return lsGet(prov(p).keyStore); }
@@ -375,9 +374,11 @@ export function hasKey(p) { return !!getKey(p) || isKeyLocked(p); }
    検索の結果を読む分に食われ、JSON が途中で切れていた（stop_reason: max_tokens）。
    ストリームでない呼び方の目安の 16000 にする */
 const SEARCH_MAX_TOKENS = 16000;
-/* OpenAI と Gemini の考えるモデルは、考える分も出力の上限に数える。1024 などでは考えるだけで尽きて
-   返事が空になるので、この 2 社には少なくともこれだけ渡す（使った分だけ課金される） */
+/* 考えるモデルは、考える分も出力の上限に数える（Claude も、今の版は指定しなくても考える）。1024 などでは
+   考えるだけで尽きて返事が空になるので、どの会社にも少なくともこれだけ渡す（使った分だけ課金される） */
 const THINK_MIN_TOKENS = 8000;
+/* 上限で切れたときに画面に出す文 */
+export const CUT_LINE = '返事が途中で切れた。';
 
 function failMsg(status, j) {
   let msg = 'AI に届かなかった（' + status + '）';
@@ -418,7 +419,8 @@ async function postAnthropic(key, body) {
 
 /* 会社ごとの呼び方の差をここで吸う。-> { text, stop }
    stop は、上限で切れたときは会社に関わらず 'max_tokens'（呼び出し側はこれだけを見る） */
-async function chat(system, messages, maxTokens) {
+async function chat(system, messages, want) {
+  const maxTokens = Math.max(THINK_MIN_TOKENS, Math.min(SEARCH_MAX_TOKENS, Number(want) || 0));
   const p = getProvider();
   const key = await useKey(p);
   const { name: model, line } = await pickModel(p, key);
@@ -428,7 +430,7 @@ async function chat(system, messages, maxTokens) {
   if (p === 'openai') {
     const data = await postJson(PROVIDERS.openai.origin + '/v1/chat/completions', { authorization: 'Bearer ' + key }, {
       model,
-      max_completion_tokens: Math.max(THINK_MIN_TOKENS, maxTokens),
+      max_completion_tokens: maxTokens,
       messages: (sys ? [{ role: 'system', content: sys }] : []).concat(msgs),
     });
     noteUsed(p, line, data && data.model);
@@ -440,7 +442,7 @@ async function chat(system, messages, maxTokens) {
   if (p === 'gemini') {
     const body = {
       contents: msgs.map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] })),
-      generationConfig: { maxOutputTokens: Math.max(THINK_MIN_TOKENS, maxTokens) },
+      generationConfig: { maxOutputTokens: maxTokens },
     };
     if (sys) body.systemInstruction = { parts: [{ text: sys }] };
     const data = await postJson(PROVIDERS.gemini.origin + '/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
@@ -466,9 +468,9 @@ async function chat(system, messages, maxTokens) {
 
 /* system = 使い方の説明（1行）＋今の状態（版・画面ID・件数）。
    messages = [{ role: 'user'|'assistant', content: string }, ...]（会話はメモリのみ、呼び出し側が持つ）
-   戻り値は AI の返事（文字列）。失敗したら理由つきで投げる。 */
+   戻り値は { text, stop }（stop が 'max_tokens' なら途中で切れた）。失敗したら理由つきで投げる。 */
 export async function ask(system, messages) {
-  return (await chat(system, messages, MAX_TOKENS)).text;
+  return chat(system, messages);
 }
 
 /* ---- Web で調べて答える（2026-11-04。Issue #13「先の予定」）----
@@ -525,11 +527,9 @@ export async function askWithSearchFull(system, userText, opts) {
 }
 
 /* 検索なしで1回だけ訊く。-> { text, stop }（2026-11-05 Issue #17「整理する」。
-   本文を書き直して返すので、ask の 1024 では長い本文が切れる。切れたかを stop で知る） */
+   maxTokens は考える分も込みの上限。8000 より小さくは渡さない。切れたかを stop で知る） */
 export async function askFull(system, userText, opts) {
-  const o = opts || {};
-  const maxTokens = Math.max(256, Math.min(SEARCH_MAX_TOKENS, Number(o.maxTokens) || MAX_TOKENS));
-  return chat(system, [{ role: 'user', content: String(userText || '') }], maxTokens);
+  return chat(system, [{ role: 'user', content: String(userText || '') }], (opts || {}).maxTokens);
 }
 
 export async function askWithSearch(system, userText, opts) {

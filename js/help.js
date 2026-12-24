@@ -11,7 +11,7 @@
      opts = { getContext(), repo, app, version } */
 
 import { el, escapeHtml, fromFeedback } from './ui.js';
-import { ask, hasKey } from './ai.js';
+import { ask, hasKey, CUT_LINE } from './ai.js';
 
 /* 使い方の記事の目次と同じ並び（docs/guide/index.html の <nav class="toc">）。
    ここは読むだけのリンクなので、記事そのものは複製しない。リンク先が増えたら両方に足すこと。 */
@@ -365,9 +365,12 @@ export function openHelp(opts) {
     const waiting = addWaiting();
     try {
       const reply = await ask(systemPrompt(), history);
+      const cut = reply.stop === 'max_tokens';
+      const { text: shown, issue } = splitIssue(reply.text);
+      if (cut && !shown) throw new Error(CUT_LINE);   /* 考えるだけで上限まで来た。下の「もう一度送る」へ */
       waiting.remove();
-      const { text: shown, issue } = splitIssue(reply);
       addBubble('ai', plainReply(shown) || '（返事が空だった）');
+      if (cut) addBubble('system', CUT_LINE);
       history.push({ role: 'assistant', content: shown || '' });   /* 区切りは会話の続きに入れない */
       if (issue) addCandidate(issue, text);
       issueRow.hidden = false;

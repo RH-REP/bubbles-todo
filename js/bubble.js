@@ -3143,7 +3143,7 @@ function buildCenterPanel(id, ariaLabel, onStart, actions, runAction, info) {
           r = await askFull(p.system, p.user, { maxTokens: 2000 });
         } else if (kind === 'tidy') {
           const p = buildTidyPrompt(name, text);
-          r = await askFull(p.system, p.user, { maxTokens: 8000 });
+          r = await askFull(p.system, p.user, { maxTokens: 16000 });
         } else if (kind === 'ask') {
           const p = buildAskPrompt(name, request, today);      /* 名前と書いた文だけ（案 A） */
           r = await askWithSearchFull(p.system, p.user, { maxUses: 5 });

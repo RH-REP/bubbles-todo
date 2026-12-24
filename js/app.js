@@ -1209,7 +1209,7 @@ if (window.AppFeedback) {
       const p = buildIssueTitlePrompt(comment);
       const r = await askFull(p.system, p.user, { maxTokens: 2000 });
       const t = cleanIssueTitle(r.text);
-      if (!t) throw new Error(failLine('name', r.stop).replace('名前の案', '題名'));
+      if (!t || r.stop === 'max_tokens') throw new Error(failLine('name', r.stop).replace('名前の案', '題名'));
       return t;
     },
     getContext: () => {

@@ -98,7 +98,7 @@ await test('一覧が取れなくても送る（つながらない・断られ�
     for (const [p, spare] of [['anthropic', 'claude-opus-5-6'], ['openai', 'gpt-6.2-sol']]) {
       mem.clear();
       const { ai, net } = await setup(p, b);
-      assert.equal(await ai.ask('s', [{ role: 'user', content: 'q' }]), 'x');
+      assert.equal((await ai.ask('s', [{ role: 'user', content: 'q' }])).text, 'x');
       await ai.ask('s', [{ role: 'user', content: 'q' }]);
       assert.deepEqual(net.sent, [spare, spare]);
       assert.equal(net.lists.length, 1);

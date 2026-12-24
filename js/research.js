@@ -95,6 +95,7 @@ export function lostUrls(before, after) {
 
 /* 失敗の理由を、画面に出す1行にする */
 export function failLine(kind, stop, searchError) {
+  if (stop === 'max_tokens' && kind === 'name') return '返事が途中で切れた。もう一度押す。';
   if (stop === 'max_tokens') return '返事が途中で切れた。本文が長いと起きる。もう一度押すか、本文を短くして試す。';
   if (searchError) return 'Web 検索が使えなかった（' + searchError + '）。しばらくして試す。';
   if (stop === 'refusal') return 'AI が答えなかった。';

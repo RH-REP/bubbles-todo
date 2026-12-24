@@ -51,6 +51,7 @@ import { buildIcs, icsFileName } from '../ics.js';
 import {
   hasKey, isKeyLocked, isKeyPlain, keyTail, keyLock, keyOpen, lockNow, saveKeyLocked, lockPlainKey, removeKey, getModelChoice, lastUsedModel, exampleModel, setModel, setCustomModel, validModelName, modelsFor, askFull,
   PROVIDER_IDS, getProvider, setProvider, providerInfo, providerLabel, canSearch,
+  CUT_LINE,
 } from '../ai.js';
 import { aiOn } from '../edition.js';
 import { PASS_MIN as AIKEY_PASS_MIN, OPEN_MS as AIKEY_OPEN_MS } from '../aikey.js';
@@ -4965,16 +4966,18 @@ function localModBox() {
     if (!hasKey()) { out.appendChild(el('p', 'note', 'API キーがまだ入っていない。「AI を使う設定をする」に入れると使える。')); return; }
     busy = true; send.disabled = true;
     out.appendChild(el('p', 'note', '考えています…'));
-    let r = null, err = '';
+    let r = null, err = '', cut = false;
     try {
       const p = buildModPrompt(text, loadMods(), classNamesOf(document.body));
       const res = await askFull(p.system, p.user, { maxTokens: 4000 });
       r = readModReply(res.text);
+      cut = res.stop === 'max_tokens';
     } catch (e) { err = (e && e.message) || '届かなかった'; }
     busy = false; send.disabled = false;
     out.textContent = '';
     /* 失敗の文には AI の会社の返した字が入る。これも innerHTML には入れない（2026-12-05 Issue #102） */
     if (err) { const p = el('p', 'note'); p.textContent = 'AI に届かなかった: ' + err; out.appendChild(p); return; }
+    if (cut) { out.appendChild(el('p', 'note', CUT_LINE + 'もう一度頼む。')); return; }   /* 途中までの変更は当てない */
     if (r.reply) out.appendChild(textEl('p', 'note', 'AI: ' + r.reply));   /* AI の文。innerHTML には入れない */
     if (r.why) out.appendChild(textEl('p', 'note', 'AI の CSS は当てられない形だった（' + r.why + '）。言い方を変えて頼み直してください。'));
     if (!r.css && !r.texts.length) {
@@ -5344,7 +5347,7 @@ function helpAiBox() {
     toast(setModel(modelSel.value) ? 'モデルを変えた（次に訊くときから）' : '保存できなかった');
     showUsed();
   });
-  body.appendChild(el('p', 'note', 'ヘルプ・先の予定・本文の AI のどれもこのモデルで動く。上ほど賢いが、1 回ごとの料金も上がる。'
+  body.appendChild(el('p', 'note', 'ヘルプ・先の予定・本文の AI のどれもこのモデルで動く。'
     + '料金はキーを出した会社からキーの持ち主に掛かる。この端末にだけ置く。'));
   }
   renderAll();
@@ -5665,15 +5668,17 @@ function prefsBox(onRender) {
     if (!hasKey()) { out.appendChild(el('p', 'note', 'API キーがまだ入っていない。「AI を使う設定をする」に入れると使える（上の項目は手でも変えられる）。')); return; }
     busy = true; send.disabled = true;
     out.appendChild(el('p', 'note', '考えています…'));
-    let r = null, err = '';
+    let r = null, err = '', cut = false;
     try {
       const p = buildPrefsPrompt(text, cur);
       const res = await askFull(p.system, p.user, { maxTokens: 2000 });
       r = readPrefsReply(res.text);
+      cut = res.stop === 'max_tokens';
     } catch (e) { err = (e && e.message) || '届かなかった'; }
     busy = false; send.disabled = false;
     out.textContent = '';
     if (err) { const p = el('p', 'note'); p.textContent = 'AI に届かなかった: ' + err; out.appendChild(p); return; }   /* 失敗の文も innerHTML には入れない */
+    if (cut) { out.appendChild(el('p', 'note', CUT_LINE + 'もう一度頼む。')); return; }   /* 途中までの変更は当てない */
     const { next, applied, ignored } = applyChanges(cur, r.changes);
     if (r.reply) { const p = el('p', 'note'); p.textContent = 'AI: ' + r.reply; out.appendChild(p); }   /* AI の文。innerHTML には入れない */
     if (!applied.length) {

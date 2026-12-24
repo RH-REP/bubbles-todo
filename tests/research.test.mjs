@@ -76,6 +76,7 @@ await test('lostUrls: 整理で消えた URL だけを返す', () => {
 
 await test('failLine: 切れた・検索エラー・空 を言い分ける', () => {
   assert.match(R.failLine('tidy', 'max_tokens', ''), /途中で切れた/);
+  assert.doesNotMatch(R.failLine('name', 'max_tokens', ''), /本文/, '題名・名前では本文の長さのせいにしない');
   assert.match(R.failLine('research', 'end_turn', 'too_many_requests'), /Web 検索が使えなかった/);
   assert.match(R.failLine('research', 'end_turn', ''), /調べた結果が返ってこなかった/);
 });

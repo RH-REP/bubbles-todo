@@ -18,7 +18,7 @@
 
 import { el, toast, fromFeedback } from './ui.js';
 import { store } from './store.js';
-import { askWithSearchFull, hasKey, SEARCH_MAX_USES, SEARCH_USES_CAP } from './ai.js';
+import { askWithSearchFull, hasKey, CUT_LINE, SEARCH_MAX_USES, SEARCH_USES_CAP } from './ai.js';
 import {
   TOPICS, TOPICS_VER, migrateTopics, MSG_MAX, KEEP_MAX, cleanMessage, STATUS, buildPrompt, extractJsonArray, normalizeEvents,
   mergeEvents, defaultLead, leadOptions, triggerDay, isRunning, md, addedKeys, addEvents,
@@ -442,7 +442,8 @@ export function openUpcoming(opts) {
       const old = n - got.filter(e => m.fresh.has(e.key)).length;
       askNote.textContent = (message ? '「' + message + '」: ' : what.route ? '支払いルート: ' : '') + (n
         ? n + '件見つかった' + (old ? '（うち ' + old + ' 件は前から一覧にある）' : '') + '。入れるものを選ぶ。'
-        : '予定は見つからなかった。書き方を変えて送る。');
+        : '予定は見つからなかった。書き方を変えて送る。')
+        + (r.stop === 'max_tokens' ? CUT_LINE : '');
       const first = list.querySelector('.up-row.is-fresh');
       if (first && first.scrollIntoView) first.scrollIntoView({ block: 'nearest' });
     } catch (err) {

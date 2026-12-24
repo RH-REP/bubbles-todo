@@ -88,7 +88,8 @@ await test('ask() は x-api-key と anthropic-dangerous-direct-browser-access �
     return { ok: true, json: async () => ({ content: [{ type: 'text', text: 'ok' }] }) };
   };
   const reply = await ask('使い方の説明', [{ role: 'user', content: '質問だよ' }]);
-  assert.equal(reply, 'ok');
+  assert.deepEqual(reply, { text: 'ok', stop: '' });
+  assert.equal(seen.body.max_tokens, 8000, '考える分も込みの上限');
   assert.equal(seen.headers['x-api-key'], 'sk-ant-CALLKEY');
   assert.equal(seen.headers['anthropic-dangerous-direct-browser-access'], 'true');
   assert.equal(seen.body.system, '使い方の説明');
@@ -131,8 +132,25 @@ await test('会社: OpenAI は Bearer で chat/completions、system を先頭の
   assert.equal(seen.headers['x-api-key'], undefined, 'Anthropic のヘッダは付けない');
   assert.equal(seen.body.model, 'gpt-6.2-sol', '一覧が取れないので控えで送る');
   assert.deepEqual(seen.body.messages, [{ role: 'system', content: '説明' }, { role: 'user', content: '質問' }]);
-  assert.ok(seen.body.max_completion_tokens >= 2000);
+  assert.equal(seen.body.max_completion_tokens, 8000);
   assert.deepEqual(r, { text: 'やあ', stop: 'max_tokens' });
+});
+
+await test('上限: Claude にも考える分を見込んで 8000〜16000 で渡し、文が出る前に切れたら stop で分かる', async () => {
+  mem.clear();
+  const ai = await import(AI_URL + '?case=cut');
+  ai.setKey('sk-ant-A');
+  const caps = [];
+  globalThis.fetch = async (url, init) => {
+    if (init.method === 'GET') return { ok: false, status: 403 };
+    caps.push(JSON.parse(init.body).max_tokens);
+    return { ok: true, json: async () => ({ content: [{ type: 'thinking', thinking: '' }], stop_reason: 'max_tokens' }) };
+  };
+  for (const maxTokens of [undefined, 2000, 16000, 99999]) {
+    assert.deepEqual(await ai.askFull('s', 'u', { maxTokens }), { text: '', stop: 'max_tokens' });
+  }
+  assert.deepEqual(caps, [8000, 8000, 16000, 16000]);
+  assert.deepEqual(await ai.ask('s', [{ role: 'user', content: 'q' }]), { text: '', stop: 'max_tokens' });
 });
 
 await test('会社: Gemini は x-goog-api-key で generateContent、assistant は model、考えの部分は返事に入れない', async () => {
@@ -148,7 +166,7 @@ await test('会社: Gemini は x-goog-api-key で generateContent、assistant �
       content: { parts: [{ text: '考え中', thought: true }, { text: 'こたえ' }] } }] }) };
   };
   const t = await ai.ask('説明', [{ role: 'user', content: 'q1' }, { role: 'assistant', content: 'a1' }, { role: 'user', content: 'q2' }]);
-  assert.equal(t, 'こたえ');
+  assert.equal(t.text, 'こたえ');
   assert.equal(seen.url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-pro-latest:generateContent');
   assert.equal(seen.headers['x-goog-api-key'], 'AIzaKEY');
   assert.ok(!String(seen.url).includes('AIzaKEY'), 'キーを住所に入れない');
