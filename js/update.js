@@ -69,6 +69,26 @@ export async function allowOnce() {
   return true;
 }
 
+/* ネットが無くても開けるか（2026-12-24 Issue #109）。sw.js に箱の足りない数を訊く（足りなければ sw.js がその場で埋める）。
+   -> 'ready'（開ける）/ 'missing'（まだ足りない）/ 'installing'（取り込み中・まだ入っていない）/
+      'none'（仕組みが使えない。http の住所など）/ 'unknown'（返事が無い。前の版の sw.js など） */
+export async function offlineState(waitMs = 60000) {
+  if (!('serviceWorker' in navigator)) return 'none';
+  const reg = await navigator.serviceWorker.getRegistration();
+  if (!reg) return 'none';
+  if (!reg.active) return 'installing';
+  return new Promise((resolve) => {
+    const ch = new MessageChannel();
+    const tm = setTimeout(() => resolve('unknown'), waitMs);
+    ch.port1.onmessage = (ev) => {
+      clearTimeout(tm);
+      const n = ev.data ? ev.data.missing : -1;
+      resolve(n === 0 ? 'ready' : n > 0 ? 'missing' : 'unknown');
+    };
+    reg.active.postMessage({ type: 'offlineState' }, [ch.port2]);
+  });
+}
+
 const INSTALL_WAIT_MS = 90000;
 
 /* 新しい版を確認する。見つかれば true（呼び出し側が applyUpdate を呼べる）、

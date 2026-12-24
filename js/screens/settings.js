@@ -36,7 +36,7 @@ import { Mesh, loadP2pPrefs, saveP2pPrefs, iceServers, p2pSupported, deviceId, l
 /* ひとことの端末の印（消せるのは自分の端末で書いたものだけ）。p2p の deviceId とは別の印 */
 import { deviceId as noteDevice, noteName, setNoteName, canRemove, NOTE_MAX, BY_MAX, chatCopies, CHAT_TODO } from '../notes.js';
 import { signNote, holdWallet } from '../notesign.js';
-import { checkForUpdate, applyUpdate, forceReload, isHolding, holdUpdates, heldVersion, allowOnce } from '../update.js';
+import { checkForUpdate, applyUpdate, forceReload, offlineState, isHolding, holdUpdates, heldVersion, allowOnce } from '../update.js';
 import { LOCALMOD_EVENT, TRIAL_MS, loadMods, saveMods, addMod, makeMod, keepMod, setModOn, removeMod,
   buildModPrompt, readModReply, classNamesOf, localModsDisabled } from '../localmod.js';
 import { openSeaSheet } from '../space.js';
@@ -4753,8 +4753,26 @@ function updateBox() {
   });
   row.appendChild(btn);
   wrap.appendChild(row);
+  wrap.appendChild(offlineLine());
   if (isSolo()) wrap.appendChild(holdBox());
   return wrap;
+}
+
+/* ネットが無くても開けるか（2026-12-24 Issue #109「ネットにつながっていないと起動しない」）。
+   画面のファイルが全部この端末に入っているかを sw.js に訊いて出す（足りなければ sw.js が埋める） */
+const OFFLINE_TEXT = {
+  ready: 'できる（画面のファイルは全部この端末に入っている）。',
+  missing: 'まだできない（画面のファイルが足りない）。ネットにつないで app を開き直す。直らなければ「最新のバージョンを確認する」を押す。',
+  installing: '準備中。ネットにつないだまま 1 分ほど開いておく。',
+  none: 'この開き方ではできない（https の URL で開いたときだけ使える）。',
+  unknown: '確かめられなかった。app を閉じて開き直す。',
+};
+function offlineLine() {
+  const st = el('p', 'note', 'ネットが無いときの起動：確かめている…');
+  st.setAttribute('aria-live', 'polite');   /* 状態の行。説明として畳まない */
+  if (window.Capacitor) { st.textContent = 'ネットが無いときの起動：できる（app の中に全部入っている）。'; return st; }
+  offlineState().catch(() => 'unknown').then((s) => { st.textContent = 'ネットが無いときの起動：' + (OFFLINE_TEXT[s] || OFFLINE_TEXT.unknown); });
+  return st;
 }
 
 /* 新しい版に自動で入れ替えない（2026-11-21 Issue #91。仕組みは sw.js の holdingNow・js/update.js の holdUpdates）。

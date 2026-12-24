@@ -39,7 +39,7 @@
 
 /* 直したら上げる。上げないと利用者には古い版が出続ける。
    画面の左上にも出すので、js/version.js も同じ値にする（tests/version.test.mjs が見る） */
-const VERSION = '2026-12-17a';
+const VERSION = '2026-12-24a';
 const CACHE = 'bubbles-' + VERSION;
 
 /* previousVersion・injectScript・META_CACHE・PIN_PATH（前の版に戻す。Issue #21） */
@@ -197,66 +197,115 @@ async function holdingNow() {
   } catch (e) { return false; }   /* 印を読めないときは止めない（いつもどおり入る） */
 }
 
+/* ---- 取り込み（install と、欠けた箱の埋め戻し refill で使う） ----
+   cache: 'reload' で端末の HTTP キャッシュを飛ばす。ここで古いものを掴むと、箱ごと古いまま固まる。
+   2026-11-24（Issue #96。2 度、新しい CSS と古い JS が混ざって届いた）：配信の途中の写し（GitHub Pages の CDN など。
+   ファイルごとに数分古いことがある）は cache: 'reload' では飛ばせないので、住所に ?v=版 を付けて取る
+   （写しは住所ごとに持つので、新しい住所は元から取り直される）。箱には ?v= の無い住所で入れる
+   （取り出しは ignoreSearch で引き、入口の './index.html' もそのまま引ける）。1 つでも取れなければ入れ替えない（addAll と同じ） */
+const bust = (u) => u + (u.indexOf('?') < 0 ? '?' : '&') + 'v=' + encodeURIComponent(VERSION);
+/* 2026-11-25（利用者の指示「最新の版を確認しても、11-24 version になる。サーバーは 0dbdc7a」）：
+   公開のサーバー（Caddy の後ろ）へ約 100 本を一度に取りに行くと、ときどき何本かが返事のないまま止まり、
+   install が終わらず（installing のまま）古い版に残っていた（headless の Chrome で、一度に取ると 15 秒待っても来ないものが 2〜30 本。
+   curl で同じ数を取ると全部 200 なので、止まるのは一度に多く取ったときだけ）。
+   そこで、一度に取るのを TAKE_LIMIT 本までにし、1 本ごとに TAKE_MS で打ち切って、TAKE_TRIES 回まで取り直す。
+   打ち切りは中身を読み切るまで効かせる（返事の頭だけ来て中身が止まることもあるため）。 */
+const TAKE_LIMIT = 6, TAKE_MS = 20000, TAKE_TRIES = 3;
+async function take(u) {
+  let last = null;
+  for (let i = 0; i < TAKE_TRIES; i++) {
+    if (i) await new Promise((r) => setTimeout(r, 800 * i));
+    const ctl = new AbortController();
+    const tm = setTimeout(() => ctl.abort(), TAKE_MS);
+    try {
+      const res = await fetch(new Request(bust(u), { cache: 'reload', signal: ctl.signal }));
+      if (!res.ok) {
+        last = new Error('取れなかった: ' + u + ' ' + res.status);
+        /* 読まない中身は捨てる。捨てないと Chrome は接続を返さず、HTTP/1 の 1 つの宛先に 6 本の枠が埋まると、
+           あとの取り込みが送られずに止まる（server.py を直に開いたとき、OPTIONAL の 404 のあとで install が止まった） */
+        try { if (res.body) await res.body.cancel(); } catch (e) { /* 捨てられなくても進む */ }
+        if (res.status === 404) break;   /* 無いものは取り直しても無い */
+        continue;
+      }
+      const body = await res.blob();
+      return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+    } catch (e) {
+      last = e;
+    } finally {
+      clearTimeout(tm);
+    }
+  }
+  throw last || new Error('取れなかった: ' + u);
+}
+/* list を TAKE_LIMIT 本ずつ並べて fn に通す。並びは list のまま返す */
+async function pool(list, fn) {
+  const out = new Array(list.length);
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(TAKE_LIMIT, list.length) }, async () => {
+    while (next < list.length) { const k = next++; out[k] = await fn(list[k]); }
+  }));
+  return out;
+}
+
+/* ネットが無くても開くのに要るもの（2026-12-24 Issue #109）。
+   GitHub Pages では、サーバーに繋いでいない端末は js/boot-edition.js が noserver.html へ移すので、
+   サーバーなし版の入口も「取れなくてもよい」ではなく、無ければ開けないものとして数える */
+const NEED = /(^|\.)github\.io$/.test(self.location.hostname) ? ASSETS.concat(OPTIONAL) : ASSETS;
+
+/* ---- 欠けた箱を埋め戻す（2026-12-24 Issue #109「ネットにつながっていないと起動しない」）----
+   箱の中身が欠けても（ブラウザが消した、強制更新で消した、など）、つながっている間は網から取れるので気づかない。
+   前は、次の版が入るまで欠けたままで、ネットが無いと開かなかった。
+   そこで、画面を開くたびに箱を見て、足りないものだけを取り直す。
+   サーバーが配っている版がこの版と違うときは埋めない（新しいファイルを古い箱に混ぜない。新しい版は install で箱ごと入る）。
+   -> まだ足りない数（0 ならネットが無くても開ける） */
+async function missingNow() {
+  if (!(await caches.has(CACHE))) return NEED.slice();
+  const have = new Set((await (await caches.open(CACHE)).keys()).map((r) => new URL(r.url).pathname));
+  return NEED.filter((u) => !have.has(new URL(u, self.registration.scope).pathname));
+}
+async function serverIsSame() {
+  /* 時刻を付けて、途中の写しでない今の版を見る */
+  const ctl = new AbortController();
+  const tm = setTimeout(() => ctl.abort(), TAKE_MS);
+  try {
+    const res = await fetch(new Request('./js/version.js?t=' + Date.now(), { cache: 'reload', signal: ctl.signal }));
+    const text = await res.text();
+    return res.ok && text.indexOf("'" + VERSION + "'") >= 0;
+  } finally { clearTimeout(tm); }
+}
+let refilling = null;   /* 同時に 1 つだけ */
+function refill() {
+  if (!refilling) {
+    refilling = (async () => {
+      const lack = await missingNow();
+      if (!lack.length) return 0;
+      try {
+        if (!(await serverIsSame())) return lack.length;
+        const got = await pool(lack, async (u) => [u, await take(u)]);
+        if (!(await serverIsSame())) return lack.length;   /* 取っている間に配る版が替わった */
+        const box = await caches.open(CACHE);
+        await Promise.all(got.map(([u, res]) => box.put(new Request(u), res)));
+        return 0;
+      } catch (e) { return lack.length; }   /* 網が無いなど。次に開いたときにまた試す */
+    })();
+    const done = () => { refilling = null; };
+    refilling.then(done, done);
+  }
+  return refilling;
+}
+
 self.addEventListener('install', (ev) => {
   ev.waitUntil((async () => {
     if (await holdingNow()) throw new Error('更新を止めている（設定の「新しいバージョンに自動で更新しない」）');
     const box = await caches.open(CACHE);
-    /* cache: 'reload' で端末の HTTP キャッシュを飛ばす。ここで古いものを掴むと、箱ごと古いまま固まる。
-       2026-11-24（Issue #96。2 度、新しい CSS と古い JS が混ざって届いた）：配信の途中の写し（GitHub Pages の CDN など。
-       ファイルごとに数分古いことがある）は cache: 'reload' では飛ばせないので、住所に ?v=版 を付けて取る
-       （写しは住所ごとに持つので、新しい住所は元から取り直される）。箱には ?v= の無い住所で入れる
-       （取り出しは ignoreSearch で引き、入口の './index.html' もそのまま引ける）。1 つでも取れなければ入れ替えない（addAll と同じ） */
-    const bust = (u) => u + (u.indexOf('?') < 0 ? '?' : '&') + 'v=' + encodeURIComponent(VERSION);
-    /* 2026-11-25（利用者の指示「最新の版を確認しても、11-24 version になる。サーバーは 0dbdc7a」）：
-       公開のサーバー（Caddy の後ろ）へ約 100 本を一度に取りに行くと、ときどき何本かが返事のないまま止まり、
-       install が終わらず（installing のまま）古い版に残っていた（headless の Chrome で、一度に取ると 15 秒待っても来ないものが 2〜30 本。
-       curl で同じ数を取ると全部 200 なので、止まるのは一度に多く取ったときだけ）。
-       そこで、一度に取るのを TAKE_LIMIT 本までにし、1 本ごとに TAKE_MS で打ち切って、TAKE_TRIES 回まで取り直す。
-       打ち切りは中身を読み切るまで効かせる（返事の頭だけ来て中身が止まることもあるため）。 */
-    const TAKE_LIMIT = 6, TAKE_MS = 20000, TAKE_TRIES = 3;
-    const take = async (u) => {
-      let last = null;
-      for (let i = 0; i < TAKE_TRIES; i++) {
-        if (i) await new Promise((r) => setTimeout(r, 800 * i));
-        const ctl = new AbortController();
-        const tm = setTimeout(() => ctl.abort(), TAKE_MS);
-        try {
-          const res = await fetch(new Request(bust(u), { cache: 'reload', signal: ctl.signal }));
-          if (!res.ok) {
-            last = new Error('取れなかった: ' + u + ' ' + res.status);
-            /* 読まない中身は捨てる。捨てないと Chrome は接続を返さず、HTTP/1 の 1 つの宛先に 6 本の枠が埋まると、
-               あとの取り込みが送られずに止まる（server.py を直に開いたとき、OPTIONAL の 404 のあとで install が止まった） */
-            try { if (res.body) await res.body.cancel(); } catch (e) { /* 捨てられなくても進む */ }
-            if (res.status === 404) break;   /* 無いものは取り直しても無い */
-            continue;
-          }
-          const body = await res.blob();
-          return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
-        } catch (e) {
-          last = e;
-        } finally {
-          clearTimeout(tm);
-        }
-      }
-      throw last || new Error('取れなかった: ' + u);
-    };
-    /* list を TAKE_LIMIT 本ずつ並べて fn に通す。並びは list のまま返す */
-    const pool = async (list, fn) => {
-      const out = new Array(list.length);
-      let next = 0;
-      await Promise.all(Array.from({ length: Math.min(TAKE_LIMIT, list.length) }, async () => {
-        while (next < list.length) { const k = next++; out[k] = await fn(list[k]); }
-      }));
-      return out;
-    };
     try {
-      const got = await pool(ASSETS, async (u) => [u, await take(u)]);
+      const got = await pool(NEED, async (u) => [u, await take(u)]);
       await Promise.all(got.map(([u, res]) => box.put(new Request(u), res)));
     } catch (e) {
       await caches.delete(CACHE);   /* 半端な箱を残さない（次の install でまた全部取る） */
       throw e;
     }
-    await pool(OPTIONAL, async (u) => {
+    await pool(OPTIONAL.filter((u) => NEED.indexOf(u) < 0), async (u) => {
       try {
         const res = await take(u);
         await box.put(new Request(u), res);
@@ -302,6 +351,11 @@ async function readPin(fresh) {
    「押した人が納得のうえでページを読み直す」ことで引き受ける。 */
 self.addEventListener('message', (ev) => {
   if (ev.data && ev.data.type === 'skipWaiting') self.skipWaiting();
+  /* 設定の「ネットが無いとき」の行（js/update.js の offlineState）。足りなければ埋めてから、まだ足りない数を返す */
+  if (ev.data && ev.data.type === 'offlineState' && ev.ports && ev.ports[0]) {
+    const port = ev.ports[0];
+    ev.waitUntil(refill().then((n) => port.postMessage({ missing: n }), () => port.postMessage({ missing: -1 })));
+  }
 });
 
 self.addEventListener('fetch', (ev) => {
@@ -325,6 +379,9 @@ self.addEventListener('fetch', (ev) => {
   if (url.origin !== self.location.origin) return;
   /* 記録の出し入れ（server.py の /api/）は箱に入れない。いつも網へ */
   if (isApi) return;
+
+  /* 画面を開くたびに、箱が欠けていないかを見て埋める（画面を出すのは待たせない。Issue #109） */
+  if (req.mode === 'navigate') ev.waitUntil(refill().catch(() => { /* 次に開いたときに */ }));
 
   ev.respondWith((async () => {
     const pin = await readPin(req.mode === 'navigate');

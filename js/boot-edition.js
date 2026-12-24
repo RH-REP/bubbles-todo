@@ -37,6 +37,9 @@
     var to = null;
     if (solo && hasServer) to = 'index.html';
     else if (!solo && !hasServer && noOwnServer && !stay) to = 'noserver.html';
+    /* もう移す先の住所にいるのに中身が違うのは、ネットが無くて移す先が端末に無く、sw.js が代わりに入口（index.html）を
+       出したとき。また移すと読み直しがくり返して開かないので、このまま使う（2026-12-24 Issue #109） */
+    if (to && location.pathname.slice(-to.length - 1) === '/' + to) to = null;
     if (to) location.replace(to + location.search + location.hash);
   } catch (e) { /* 移せなくても、開いたページのまま動く */ }
 })();

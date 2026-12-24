@@ -123,6 +123,7 @@ function fakeCaches() {
       match: async r => (m.has(keyOf(r)) ? m.get(keyOf(r)).clone() : undefined),
       put: async (r, res) => { m.set(keyOf(r), res.clone()); },
       delete: async r => m.delete(keyOf(r)),
+      keys: async () => [...m.keys()].map(url => ({ url })),
       addAll: async reqs => { for (const r of reqs) m.set(keyOf(r), await serverFetch(r)); },
     };
   };
@@ -168,8 +169,12 @@ function loadSW(version, env) {
   const life = async type => { let p; handlers[type]({ waitUntil: x => { p = x; } }); await p; };
   const fetchEv = async (url, init = {}) => {
     let p = null;
-    handlers.fetch({ request: { url: new URL(url, SCOPE).href, method: init.method || 'GET', mode: init.mode || 'no-cors' }, respondWith: x => { p = x; } });
-    return p ? await p : null;   /* null = 素通し（網へ） */
+    const later = [];
+    handlers.fetch({ request: { url: new URL(url, SCOPE).href, method: init.method || 'GET', mode: init.mode || 'no-cors' },
+      respondWith: x => { p = x; }, waitUntil: x => { later.push(x); } });
+    const res = p ? await p : null;   /* null = 素通し（網へ） */
+    await Promise.all(later);
+    return res;
   };
   return { install: () => life('install'), activate: () => life('activate'), fetch: fetchEv };
 }
@@ -250,4 +255,41 @@ test('sw.js: 印の版の箱が無ければ印は効かない', async () => {
   const sw = await upTo('2026-11-02a', env);
   await (await env.api.open('bubbles-meta')).put(SCOPE + '__rollback_pin', new Response(JSON.stringify({ to: '2026-10-01a' })));
   assert.equal(await (await sw.fetch('/', { mode: 'navigate' })).text(), '<html><body>2026-11-02a</body></html>');
+});
+
+/* ---- 欠けた箱の埋め戻し（2026-12-24 Issue #109「ネットにつながっていないと起動しない」） ---- */
+const V = '2026-12-24z';
+async function brokenBox(serverVersion) {
+  const env = fakeCaches();
+  const sw = await upTo(V, env);
+  await env.api.delete('bubbles-' + V);   /* 箱だけが消えた端末 */
+  env.setFiles({ '/index.html': 'page', '/js/app.js': 'app', '/js/version.js': "window.BUBBLES_VERSION = '" + serverVersion + "';" });
+  await sw.fetch('/', { mode: 'navigate' });   /* つながっているときに 1 度開く */
+  env.serverFetch = async () => { throw new TypeError('網が無い'); };
+  return sw;
+}
+
+test('sw.js: 箱が欠けていたら、つながっているときに開いた時点で埋め、次はネットが無くても開く', async () => {
+  const sw = await brokenBox(V);
+  assert.equal(await (await sw.fetch('/', { mode: 'navigate' })).text(), 'page');
+  assert.equal(await (await sw.fetch('/js/app.js')).text(), 'app');
+});
+
+test('sw.js: サーバーが別の版を配っているときは埋めない（新しいファイルを古い箱に混ぜない）', async () => {
+  const sw = await brokenBox('2026-12-25a');
+  await assert.rejects(sw.fetch('/js/app.js'));
+});
+
+test('boot-edition.js: 移す先の住所にいるのに index.html が出たとき（ネットが無い）は、移すのをくり返さない', () => {
+  const run = pathname => {
+    const moved = [];
+    vm.runInNewContext(read('js/boot-edition.js'), {
+      window: {}, document: { querySelector: () => null },
+      localStorage: { getItem: () => null }, sessionStorage: { getItem: () => null },
+      location: { hostname: 'x.github.io', pathname, search: '', hash: '', replace: u => moved.push(u) },
+    });
+    return moved;
+  };
+  assert.deepEqual(run('/app/'), ['noserver.html']);
+  assert.deepEqual(run('/app/noserver.html'), []);
 });
