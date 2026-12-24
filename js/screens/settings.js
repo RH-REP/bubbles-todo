@@ -49,7 +49,7 @@ import { folderBackup, folderBackupSupported, openBackup, encryptedHead, backupF
 import { localBackup, localBackupSupported, KEEP as LOCAL_KEEP } from '../localbackup.js';
 import { buildIcs, icsFileName } from '../ics.js';
 import {
-  hasKey, isKeyLocked, isKeyPlain, keyTail, keyLock, keyOpen, lockNow, saveKeyLocked, lockPlainKey, removeKey, getModelChoice, setModel, setCustomModel, validModelName, modelsFor, askFull,
+  hasKey, isKeyLocked, isKeyPlain, keyTail, keyLock, keyOpen, lockNow, saveKeyLocked, lockPlainKey, removeKey, getModelChoice, lastUsedModel, exampleModel, setModel, setCustomModel, validModelName, modelsFor, askFull,
   PROVIDER_IDS, getProvider, setProvider, providerInfo, providerLabel, canSearch,
 } from '../ai.js';
 import { aiOn } from '../edition.js';
@@ -5296,6 +5296,16 @@ function helpAiBox() {
   modelSel.value = choice.custom ? CUSTOM_OPT : choice.id;
   modelRow.appendChild(modelSel);
   body.appendChild(modelRow);
+  /* 選ぶのは系統で、版は送る前に決まる。番号を出すのは、返事に書いてあった名前だけ（2026-12-24。モック ai-model-1224.html） */
+  const usedRow = el('p', 'aikey-lb');
+  usedRow.style.cssText = 'margin:6px 0 0;font-size:13px;color:var(--text-2);overflow-wrap:anywhere';
+  const showUsed = () => {
+    const v = lastUsedModel();
+    usedRow.textContent = v ? '前に答えたモデル：' + v : '';
+    usedRow.style.display = v ? '' : 'none';
+  };
+  showUsed();
+  body.appendChild(usedRow);
 
   const customRow = el('div', 'row');
   customRow.style.cssText = 'display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center';
@@ -5303,7 +5313,7 @@ function helpAiBox() {
   customIn.type = 'text';
   customIn.autocomplete = 'off';
   customIn.spellcheck = false;
-  customIn.placeholder = 'モデル名（例 ' + P.defaultModel + '）';
+  customIn.placeholder = 'モデル名（例 ' + exampleModel() + '）';
   customIn.setAttribute('aria-label', '手で入れるモデル名');
   customIn.value = choice.custom ? choice.id : '';
   customIn.style.cssText = 'flex:1;min-width:160px;font:inherit;font-size:16px;min-height:44px;'
@@ -5326,11 +5336,13 @@ function helpAiBox() {
   modelSel.addEventListener('change', () => {
     if (modelSel.value === CUSTOM_OPT) {
       showCustom(true);
+      usedRow.style.display = 'none';
       setTimeout(() => customIn.focus(), 0);
       return;
     }
     showCustom(false);
     toast(setModel(modelSel.value) ? 'モデルを変えた（次に訊くときから）' : '保存できなかった');
+    showUsed();
   });
   body.appendChild(el('p', 'note', 'ヘルプ・先の予定・本文の AI のどれもこのモデルで動く。上ほど賢いが、1 回ごとの料金も上がる。'
     + '料金はキーを出した会社からキーの持ち主に掛かる。この端末にだけ置く。'));

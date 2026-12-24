@@ -83,6 +83,7 @@ await test('ask() は x-api-key と anthropic-dangerous-direct-browser-access �
   setKey('sk-ant-CALLKEY');
   let seen = null;
   globalThis.fetch = async (url, init) => {
+    if (init.method === 'GET') return { ok: false, status: 403 };   /* モデルの一覧 */
     seen = { url, headers: init.headers, body: JSON.parse(init.body) };
     return { ok: true, json: async () => ({ content: [{ type: 'text', text: 'ok' }] }) };
   };
@@ -120,6 +121,7 @@ await test('会社: OpenAI は Bearer で chat/completions、system を先頭の
   ai.setKey('sk-OKEY');
   let seen = null;
   globalThis.fetch = async (url, init) => {
+    if (init.method === 'GET') return { ok: false, status: 403 };   /* モデルの一覧 */
     seen = { url, headers: init.headers, body: JSON.parse(init.body) };
     return { ok: true, json: async () => ({ choices: [{ message: { content: 'やあ' }, finish_reason: 'length' }] }) };
   };
@@ -127,7 +129,7 @@ await test('会社: OpenAI は Bearer で chat/completions、system を先頭の
   assert.equal(seen.url, 'https://api.openai.com/v1/chat/completions');
   assert.equal(seen.headers.authorization, 'Bearer sk-OKEY');
   assert.equal(seen.headers['x-api-key'], undefined, 'Anthropic のヘッダは付けない');
-  assert.equal(seen.body.model, 'gpt-5');
+  assert.equal(seen.body.model, 'gpt-6.2-sol', '一覧が取れないので控えで送る');
   assert.deepEqual(seen.body.messages, [{ role: 'system', content: '説明' }, { role: 'user', content: '質問' }]);
   assert.ok(seen.body.max_completion_tokens >= 2000);
   assert.deepEqual(r, { text: 'やあ', stop: 'max_tokens' });
@@ -140,13 +142,14 @@ await test('会社: Gemini は x-goog-api-key で generateContent、assistant �
   ai.setKey('AIzaKEY');
   let seen = null;
   globalThis.fetch = async (url, init) => {
+    if (init.method === 'GET') return { ok: false, status: 403 };   /* モデルの一覧 */
     seen = { url, headers: init.headers, body: JSON.parse(init.body) };
     return { ok: true, json: async () => ({ candidates: [{ finishReason: 'STOP',
       content: { parts: [{ text: '考え中', thought: true }, { text: 'こたえ' }] } }] }) };
   };
   const t = await ai.ask('説明', [{ role: 'user', content: 'q1' }, { role: 'assistant', content: 'a1' }, { role: 'user', content: 'q2' }]);
   assert.equal(t, 'こたえ');
-  assert.equal(seen.url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-pro:generateContent');
+  assert.equal(seen.url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-pro-latest:generateContent');
   assert.equal(seen.headers['x-goog-api-key'], 'AIzaKEY');
   assert.ok(!String(seen.url).includes('AIzaKEY'), 'キーを住所に入れない');
   assert.deepEqual(seen.body.systemInstruction, { parts: [{ text: '説明' }] });
@@ -170,15 +173,15 @@ await test('モデル: 会社ごとに覚える。手で入れた名前は英数
   mem.clear();
   const ai = await import(AI_URL + '?case=p5');
   ai.setProvider('gemini');
-  assert.equal(ai.getModel(), 'gemini-2.5-pro');
+  assert.deepEqual(ai.getModelChoice(), { id: 'pro', custom: false });
   assert.equal(ai.setCustomModel('gemini-3-pro-preview'), true);
   assert.deepEqual(ai.getModelChoice(), { id: 'gemini-3-pro-preview', custom: true });
   assert.equal(ai.setCustomModel('../evil'), false);
   assert.equal(ai.setCustomModel('a b'), false);
-  assert.equal(ai.getModel(), 'gemini-3-pro-preview', '断った名前で上書きしない');
-  assert.equal(ai.getModel('anthropic'), ai.DEFAULT_MODEL, 'Anthropic のモデルは別');
-  ai.setModel('gemini-2.5-flash');
-  assert.deepEqual(ai.getModelChoice(), { id: 'gemini-2.5-flash', custom: false });
+  assert.equal(ai.getModelChoice().id, 'gemini-3-pro-preview', '断った名前で上書きしない');
+  assert.deepEqual(ai.getModelChoice('anthropic'), { id: 'opus', custom: false }, 'Anthropic のモデルは別');
+  ai.setModel('flash');
+  assert.deepEqual(ai.getModelChoice(), { id: 'flash', custom: false });
 });
 
 await test('ヘルプの返事: Markdown の飾り（**・#・`・行頭の -）を落として素の文にする', async () => {

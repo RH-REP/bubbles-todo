@@ -384,24 +384,26 @@ await test('支払いルート: 持っているカードと参考のサイトだ
   assert.equal(E.routeLine(m.events.find(E.isFixedRoute)).split(' → ').length, 6, '一覧に足しても（保存し直しても）ルートが残る');
 });
 
-await test('モデル: 既定は Opus 5.5（2026-11-07）。設定で選んだものを使い、知らない名前は既定に戻す', async () => {
+await test('モデル: 既定は Opus（2026-11-07）。設定で選んだ系統を使い、知らない名前は既定に戻す', async () => {
   mem.clear();
   const ai = await import(AI_URL + '?ev=3');
   ai.setKey('sk-ant-TEST');
-  assert.equal(ai.getModel(), ai.DEFAULT_MODEL);
-  assert.equal(ai.DEFAULT_MODEL, 'claude-opus-5-5');
+  assert.equal(ai.getModelChoice().id, 'opus');
   const seen = [];
-  globalThis.fetch = async (url, init) => { seen.push(JSON.parse(init.body)); return { ok: true, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: '[]' }] }) }; };
-  assert.equal(ai.setModel('claude-sonnet-5-5'), true);
+  globalThis.fetch = async (url, init) => {
+    if (init.method === 'GET') return { ok: false, status: 403 };
+    seen.push(JSON.parse(init.body));
+    return { ok: true, json: async () => ({ stop_reason: 'end_turn', content: [{ type: 'text', text: '[]' }] }) };
+  };
+  assert.equal(ai.setModel('sonnet'), true);
   await ai.askWithSearchFull('s', 'u');
-  assert.equal(seen[0].model, 'claude-sonnet-5-5');
+  assert.match(seen[0].model, /^claude-sonnet-/);
   ai.setModel('nope');
-  assert.equal(ai.getModel(), ai.DEFAULT_MODEL);
+  assert.equal(ai.getModelChoice().id, 'opus');
   await ai.askWithSearchFull('s', 'u');
-  assert.equal(seen[1].model, 'claude-opus-5-5');
-  ai.setModel('claude-haiku-5-5');
-  assert.equal(localStorage.getItem('bubble_todo_ai_model'), 'claude-haiku-5-5', '自分で選んだ Haiku は既定が変わっても残る');
-  assert.equal(ai.getModel(), 'claude-haiku-5-5');
+  assert.match(seen[1].model, /^claude-opus-/);
+  ai.setModel('opus');
+  assert.equal(localStorage.getItem('bubble_todo_ai_model'), 'opus', '自分で選んだものは、既定と同じでも残す');
 });
 
 console.log('');

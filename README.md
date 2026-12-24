@@ -195,9 +195,21 @@
 - **HTML として描かない（Issue #14）**: キーを読み出せるのは、ページの中で動くスクリプトだけ。利用者・共同の海のほかの人・AI が書いた文字
   （名前・本文・ひとこと・タグ名・AI の返事）は `textContent` で描き、`js/ui.js` の `el()` の第3引数（innerHTML）には入れない。
   `tests/html-sink.test.mjs` が `el(` の第3引数にデータの欄（`.text` `.name` `.by` など）が入っていないかを見る
-- **モデル（2026-11-05 追加。Issue #13）**: 既定は `claude-opus-5-5`（Opus 5.5。2026-11-07 利用者の指示。前は Haiku 5.5）。設定の「AI を使う設定をする」の
-  「AI のモデル」で Sonnet 5.5・Haiku 5.5（速い・安い）に変えられる（ヘルプ・先の予定・本文の AI のすべてに効く。上ほど賢いが 1 回の料金も上がる）。
-  選びは端末の `localStorage`（`bubble_todo_ai_model`）にだけ置く。同期・CSV には乗らない
+- **モデル（2026-11-05 追加。Issue #13。2026-12-24 から版を固定しない。版 2026-12-24d）**: 設定の「AI を使う設定をする」の「AI のモデル」で選ぶのは系統で、
+  どの版で送るかは送る前に app が決める（ヘルプ・先の予定・本文の AI のすべてに効く）。既定は Opus（2026-11-07 利用者の指示）。
+
+  | 会社 | 選べる系統（太字が既定） | 版の決め方 | 前に保存した名前の読み方 |
+  |---|---|---|---|
+  | Anthropic | Haiku・Sonnet・**Opus** | [モデルの一覧](https://platform.claude.com/docs/en/api/models/list)から、系統でいちばん新しい版 | `claude-opus-5-5` → Opus など |
+  | OpenAI | GPT Terra・**GPT Sol** | [モデルの一覧](https://developers.openai.com/api/reference/resources/models/methods/list)から、系統でいちばん新しい版 | `gpt-5` → Sol、`gpt-5-mini` → Terra（[止まった 2 つの置き換え先](https://developers.openai.com/api/docs/deprecations)） |
+  | Google | Gemini Flash・**Gemini Pro** | 公式の[「最新」の別名](https://ai.google.dev/gemini-api/docs/models)（`gemini-flash-latest`・`gemini-pro-latest`） | `gemini-2.5-pro` → Pro、`gemini-2.5-flash` → Flash |
+
+  - 一覧の答えは 24 時間覚える（`bubble_todo_ai_models`。モデルの名前と時刻だけ）。取れなければ前に覚えた名前、それも無ければ
+    `js/ai.js` の `spare`（控え。2026-12-24 の最新）で送り、10 分は取り直さない。キーを替えたら取り直す
+  - 試作・日付つき・画像や音声のものは、名前の全体の形で外す（`newestIn`）。やめる予定（`lifecycle`）・止まった（`shutdown_date`）ものも外す
+  - 返事に書いてあったモデルの名前を、選ぶ欄の下に「前に答えたモデル」として出す。Google は別名の指し先を公表していないので、ここで分かる
+  - 一覧に無い名前を手で入れたとき（`custom:<名前>`）は、その版のまま送る
+  - 選びは端末の `localStorage`（`bubble_todo_ai_model`）にだけ置く。同期・CSV には乗らない。テスト: `node tests/aimodel.test.mjs`
 - **発行のしかた（利用者の運用。Issue #14）**: このキーは暗号化しても「端末の中で悪いコードが動く」場合は守れない
   （呼ぶときにこの app 自身が平文へ戻して使うため）。代わりに、漏れたときの被害を小さくする:
   - Anthropic Console で、この app 専用のワークスペースを作り、そこで発行したキーを使う（ほかの用途と上限額を分ける）
@@ -218,7 +230,7 @@
   - どの会社でも、各機能が送る中身は同じ（下の「作り」の例外のとおり）
   - **Web で調べるもの（先の予定・本文の「AI で調べる」「AI に訊く」）は Anthropic のときだけ**（Anthropic の Web 検索ツールを使うため）。
     ほかの会社では理由を出して断る（`canSearch()`）
-  - OpenAI の GPT-5 系・Gemini 2.5 系は考える分も出力の上限に数えるので、この 2 社には上限を 8000 以上で渡す（使った分だけ課金）
+  - OpenAI と Gemini の考えるモデルは考える分も出力の上限に数えるので、この 2 社には上限を 8000 以上で渡す（使った分だけ課金）
 - **ページの守り（CSP）の今の形**（Issue #14 の見直し、2026-11-11）:
 
   | 開き方 | CSP | よそのスクリプトを動かさない（script-src 'self'） | 送り先の決め打ち（connect-src） |
@@ -565,6 +577,7 @@ node tests/spacelist.test.mjs
 node tests/sea.test.mjs
 node tests/device.test.mjs
 node tests/ai.test.mjs
+node tests/aimodel.test.mjs                 # AI のモデルの版を固定しない（2026-12-24）
 node tests/key-leak.test.mjs
 node tests/aikey.test.mjs
 node tests/html-sink.test.mjs

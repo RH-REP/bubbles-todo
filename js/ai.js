@@ -34,9 +34,14 @@
    OpenAI（Authorization: Bearer）と Gemini（x-goog-api-key）は、そのままブラウザから呼べる。
    鍵は使う人が自分で発行し、自分の端末にだけ置くので、ここではその前提を踏む。
 
-   ■ モデル
-   会社ごとに一覧から選ぶ。一覧に無いモデル名は「手で入れる」で入れられる（'custom:<名前>' で保存）。
-   Anthropic の既定は Opus 5.5（2026-11-07 利用者の指示 Issue #13。前は Haiku 5.5）。 */
+   ■ モデル（2026-12-24 から版を固定しない）
+   設定で選ぶのは系統（Opus・Sonnet・Haiku など）。どの版で送るかは、送る前に pickModel が決める:
+   - Anthropic・OpenAI: 会社のモデルの一覧（GET /v1/models）から、その系統でいちばん新しい版。一覧の答えは LIST_MS のあいだ覚える。
+     一覧が取れなければ、前に覚えた名前、それも無ければ下の spare（控え）で送る。
+   - Gemini: Google の公式の「最新」の別名（latest）。一覧は取らない。
+   覚えるのは 'bubble_todo_ai_models'（モデルの名前と時刻だけ。キーは入れない）。
+   一覧に無いモデル名は「手で入れる」で入れられる（'custom:<名前>' で保存。その版のまま送る）。
+   Anthropic の既定は Opus（2026-11-07 利用者の指示 Issue #13）。 */
 
 import { loadLock, saveLock, clearLock, loadSealed, encName, sealKey, openSealed, openLock, makeLock, forget, isOpen } from './aikey.js';
 
@@ -51,12 +56,15 @@ export const PROVIDERS = {
     origin: 'https://api.anthropic.com',
     keyStore: 'bubble_todo_ai_key',
     modelStore: 'bubble_todo_ai_model',
+    /* spare は控え: 一覧が取れず、覚えた名前も無いときだけ使う。2026-12-24 の最新。
+       old は、版を固定していたころに保存した名前（同じ系統として読む） */
     models: [
-      { id: 'claude-haiku-5-5',  label: 'Haiku 5.5（速い・安い）' },
-      { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5（中くらい）' },
-      { id: 'claude-opus-5-5',   label: 'Opus 5.5（既定。いちばん賢い・高い）' },
+      { id: 'haiku',  label: 'Haiku（速い・安い）', spare: 'claude-haiku-5-5', old: ['claude-haiku-5-5'] },
+      { id: 'sonnet', label: 'Sonnet（中くらい）', spare: 'claude-sonnet-5-6', old: ['claude-sonnet-5-5'] },
+      { id: 'opus',   label: 'Opus（既定。いちばん賢い・高い）', spare: 'claude-opus-5-6', old: ['claude-opus-5-5'] },
     ],
-    defaultModel: 'claude-opus-5-5',   /* 2026-11-07 利用者の指示 Issue #13 */
+    defaultModel: 'opus',   /* 2026-11-07 利用者の指示 Issue #13 */
+    listPath: '/v1/models?limit=1000',
     keyHint: 'sk-ant- で始まる字',
     keyPrefix: 'sk-ant-',
     keyPlace: 'Anthropic Console の API Keys',
@@ -69,11 +77,14 @@ export const PROVIDERS = {
     origin: 'https://api.openai.com',
     keyStore: 'bubble_todo_ai_key_openai',
     modelStore: 'bubble_todo_ai_model_openai',
+    /* gpt-5・gpt-5-mini は 2026-12-11 に止まった。系統は OpenAI が挙げた置き換え先（Sol・Terra）。
+       いちばん上の Astra は Sol の 4 倍の値段なので、黙って移さない */
     models: [
-      { id: 'gpt-5-mini', label: 'GPT-5 mini（速い・安い）' },
-      { id: 'gpt-5',      label: 'GPT-5（既定。賢い・高い）' },
+      { id: 'terra', label: 'GPT Terra（速い・安い）', spare: 'gpt-6.1-terra', old: ['gpt-5-mini'] },
+      { id: 'sol',   label: 'GPT Sol（既定。賢い・高い）', spare: 'gpt-6.2-sol', old: ['gpt-5'] },
     ],
-    defaultModel: 'gpt-5',
+    defaultModel: 'sol',
+    listPath: '/v1/models',
     keyHint: 'sk- で始まる字',
     keyPrefix: 'sk-',
     keyPlace: 'OpenAI Platform の API keys',
@@ -86,11 +97,12 @@ export const PROVIDERS = {
     origin: 'https://generativelanguage.googleapis.com',
     keyStore: 'bubble_todo_ai_key_gemini',
     modelStore: 'bubble_todo_ai_model_gemini',
+    /* latest は Google が指し先を替える公式の別名（https://ai.google.dev/gemini-api/docs/models の Latest） */
     models: [
-      { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash（速い・安い）' },
-      { id: 'gemini-2.5-pro',   label: 'Gemini 2.5 Pro（既定。賢い・高い）' },
+      { id: 'flash', label: 'Gemini Flash（速い・安い）', latest: 'gemini-flash-latest', old: ['gemini-2.5-flash'] },
+      { id: 'pro',   label: 'Gemini Pro（既定。賢い・高い）', latest: 'gemini-pro-latest', old: ['gemini-2.5-pro'] },
     ],
-    defaultModel: 'gemini-2.5-pro',
+    defaultModel: 'pro',
     keyHint: 'AIza で始まる字',
     keyPrefix: 'AIza',
     keyPlace: 'Google AI Studio の API キー',
@@ -100,10 +112,6 @@ export const PROVIDERS = {
 };
 export const PROVIDER_IDS = Object.keys(PROVIDERS);
 export const DEFAULT_PROVIDER = 'anthropic';
-
-/* 前からの名前（Anthropic の一覧と既定）。テストと古い呼び方のため残す */
-export const MODELS = PROVIDERS.anthropic.models;
-export const DEFAULT_MODEL = PROVIDERS.anthropic.defaultModel;
 
 function lsGet(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
 
@@ -129,21 +137,23 @@ const CUSTOM = 'custom:';
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 export function validModelName(s) { return MODEL_RE.test(String(s || '')); }
 
-/* -> { id, custom }  custom = 一覧に無い、手で入れた名前か */
+/* 系統を、id か、版つきで保存していたころの名前から引く */
+function lineOf(P, v) { return P.models.find(m => m.id === v || m.old.includes(v)) || null; }
+
+/* -> { id, custom }  id = 系統（custom のときは手で入れたモデル名） */
 export function getModelChoice(p) {
   const P = prov(p);
   const v = lsGet(P.modelStore);
-  if (P.models.some(m => m.id === v)) return { id: v, custom: false };
   if (v.indexOf(CUSTOM) === 0 && validModelName(v.slice(CUSTOM.length))) return { id: v.slice(CUSTOM.length), custom: true };
-  return { id: P.defaultModel, custom: false };
+  return { id: (lineOf(P, v) || lineOf(P, P.defaultModel)).id, custom: false };
 }
-export function getModel(p) { return getModelChoice(p).id; }
-/* 一覧のモデルを選ぶ。一覧に無い名前は消して既定に戻す（手で入れる名前は setCustomModel） */
+/* 系統を選ぶ。知らない名前は消して既定に戻す（手で入れる名前は setCustomModel） */
 export function setModel(id, p) {
   const P = prov(p);
   try {
+    const line = lineOf(P, id);
     /* 既定と同じものも残す（既定が変わっても、自分で選んだものは変わらないように） */
-    if (P.models.some(m => m.id === id)) localStorage.setItem(P.modelStore, id);
+    if (line) localStorage.setItem(P.modelStore, line.id);
     else localStorage.removeItem(P.modelStore);
     return true;
   } catch (e) { return false; }
@@ -155,6 +165,122 @@ export function setCustomModel(name, p) {
   try { localStorage.setItem(P.modelStore, CUSTOM + s); return true; } catch (e) { return false; }
 }
 export function modelsFor(p) { return prov(p).models; }
+
+/* ---- 系統から、送るモデルの名前を決める（2026-12-24） ---- */
+const SEEN_STORE = 'bubble_todo_ai_models';
+const LIST_MS = 24 * 60 * 60 * 1000;      /* 一覧の答えを覚えておく長さ */
+const LIST_RETRY_MS = 10 * 60 * 1000;     /* 取れなかったら、次に取りに行くまで空ける */
+const LIST_WAIT_MS = 8000;                /* 一覧を待つ上限。過ぎたら控えで送る */
+const listFailedAt = {};
+
+/* { <会社>: { at, found: { <系統>: 名前 }, used: { <系統>: 名前 } } } */
+function loadSeen(p) {
+  let all = null;
+  try { all = JSON.parse(lsGet(SEEN_STORE)); } catch (e) { /* 壊れていたら無いものとする */ }
+  if (!all || typeof all !== 'object') all = {};
+  const s = all[p] && typeof all[p] === 'object' ? all[p] : {};
+  return { all, at: Number(s.at) || 0, found: Object.assign({}, s.found), used: Object.assign({}, s.used) };
+}
+function saveSeen(p, s) {
+  s.all[p] = { at: s.at, found: s.found, used: s.used };
+  try { localStorage.setItem(SEEN_STORE, JSON.stringify(s.all)); } catch (e) { /* 覚えられなくても送れる */ }
+}
+
+/* 名前から版の番号を読む。系統のふつうの文章のモデルでなければ null。
+   名前の全体を見るので、試作（-preview）・日付つきの控え（gpt-…-2026-04-23）・画像や音声の派生は外れる。
+   Claude の末尾 8 桁だけは許す（4.5 までは日付つきが正式な名前） */
+function versionIn(p, line, id) {
+  const m = p === 'anthropic'
+    ? new RegExp('^claude-' + line + '-(\\d{1,2}(?:-\\d{1,2})?)(?:-\\d{8})?$').exec(id)
+    : new RegExp('^gpt-(\\d+(?:\\.\\d+)*)-' + line + '$').exec(id);
+  return m ? m[1].split(/[-.]/).map(Number) : null;
+}
+function newer(a, b) {
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] || 0) !== (b[i] || 0)) return (a[i] || 0) > (b[i] || 0);
+  }
+  return false;
+}
+/* 会社の一覧（data の配列）から、系統のいちばん新しい版の名前。無ければ '' */
+export function newestIn(p, line, list) {
+  let best = null;
+  const today = new Date().toISOString().slice(0, 10);
+  (Array.isArray(list) ? list : []).forEach(m => {
+    if (!m || typeof m.id !== 'string') return;
+    if (m.line && m.line !== line) return;                              /* Anthropic の系統の欄 */
+    if (m.lifecycle && m.lifecycle !== 'active') return;                /* Anthropic: やめる予定のもの */
+    if (m.shutdown_date && String(m.shutdown_date) <= today) return;    /* OpenAI: 止まったもの */
+    const v = versionIn(p, line, m.id);
+    if (v && (!best || newer(v, best.v))) best = { id: m.id, v };
+  });
+  return best ? best.id : '';
+}
+
+async function fetchList(P, key) {
+  const opt = { method: 'GET', headers: P.id === 'anthropic' ? anthropicHeaders(key) : { authorization: 'Bearer ' + key } };
+  if (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) opt.signal = AbortSignal.timeout(LIST_WAIT_MS);
+  const res = await fetch(P.origin + P.listPath, opt);
+  if (!res.ok) throw new Error('モデルの一覧が取れない（' + res.status + '）');
+  const j = await res.json();
+  if (!j || !Array.isArray(j.data)) throw new Error('モデルの一覧が読めない');
+  return j.data;
+}
+
+/* 今の選びで送るモデル -> { name, line }（line は系統。手で入れた名前のときは ''）。一覧が取れなくても投げない */
+async function pickModel(p, key) {
+  const P = prov(p);
+  const c = getModelChoice(p);
+  if (c.custom) return { name: c.id, line: '' };
+  const line = lineOf(P, c.id);
+  if (line.latest) return { name: line.latest, line: line.id };
+  let seen = loadSeen(P.id);
+  const now = Date.now();
+  const fresh = seen.at && now >= seen.at && now - seen.at < LIST_MS;
+  if (!fresh && !(now - listFailedAt[P.id] < LIST_RETRY_MS)) {
+    try {
+      const list = await fetchList(P, key);
+      seen = loadSeen(P.id);   /* 待っている間に、ほかの返事が書いたかもしれない */
+      seen.found = {};
+      P.models.forEach(m => { const id = newestIn(P.id, m.id, list); if (id) seen.found[m.id] = id; });
+      seen.at = now;
+      saveSeen(P.id, seen);
+      delete listFailedAt[P.id];
+    } catch (e) { listFailedAt[P.id] = now; }
+  }
+  const got = seen.found[line.id];
+  return { name: validModelName(got) ? got : line.spare, line: line.id };
+}
+/* キーを替えたら、使えるモデルも変わりうるので、次に送る前に一覧を取り直す（覚えた名前は残す） */
+function staleList(p) {
+  const id = prov(p).id;
+  delete listFailedAt[id];
+  const seen = loadSeen(id);
+  if (!seen.at) return;
+  seen.at = 0;
+  saveSeen(id, seen);
+}
+
+/* 返事に書いてあったモデルの名前を、送ったときの系統の「前に答えたモデル」として覚える */
+function noteUsed(p, line, name) {
+  if (!line || !validModelName(name)) return;
+  const seen = loadSeen(p);
+  if (seen.used[line] === name) return;
+  seen.used[line] = name;
+  saveSeen(p, seen);
+}
+/* 選んでいる系統で、前に答えたモデルの名前。まだ無ければ '' */
+export function lastUsedModel(p) {
+  const P = prov(p);
+  const c = getModelChoice(P.id);
+  const v = c.custom ? '' : loadSeen(P.id).used[c.id];
+  return validModelName(v) ? v : '';
+}
+/* 手で入れる欄に見せる、名前の例 */
+export function exampleModel(p) {
+  const P = prov(p);
+  const d = lineOf(P, P.defaultModel);
+  return d.latest || loadSeen(P.id).found[d.id] || d.spare;
+}
 
 const ANTHROPIC_VERSION = '2023-06-01';
 const MAX_TOKENS = 1024;
@@ -169,6 +295,7 @@ export function setKey(v, p) {
     const k = prov(p).keyStore;
     if (s) localStorage.setItem(k, s);
     else localStorage.removeItem(k);
+    staleList(p);
     return true;
   } catch (e) { return false; }
 }
@@ -210,6 +337,7 @@ export async function saveKeyLocked(v, p, opts = {}) {
   const sealed = await sealKey(aes, s, P.id);
   localStorage.setItem(encName(P.keyStore), JSON.stringify(sealed));
   localStorage.removeItem(P.keyStore);
+  staleList(p);
   return true;
 }
 
@@ -247,7 +375,7 @@ export function hasKey(p) { return !!getKey(p) || isKeyLocked(p); }
    検索の結果を読む分に食われ、JSON が途中で切れていた（stop_reason: max_tokens）。
    ストリームでない呼び方の目安の 16000 にする */
 const SEARCH_MAX_TOKENS = 16000;
-/* OpenAI の GPT-5 系・Gemini 2.5 系は、考える分も出力の上限に数える。1024 などでは考えるだけで尽きて
+/* OpenAI と Gemini の考えるモデルは、考える分も出力の上限に数える。1024 などでは考えるだけで尽きて
    返事が空になるので、この 2 社には少なくともこれだけ渡す（使った分だけ課金される） */
 const THINK_MIN_TOKENS = 8000;
 
@@ -275,13 +403,17 @@ async function postJson(url, headers, body) {
   return res.json();
 }
 
-/* Anthropic の Messages API。body はそのまま渡す */
-async function postAnthropic(key, body) {
-  return postJson(PROVIDERS.anthropic.origin + '/v1/messages', {
+function anthropicHeaders(key) {
+  return {
     'x-api-key': key,
     'anthropic-version': ANTHROPIC_VERSION,
     'anthropic-dangerous-direct-browser-access': 'true',
-  }, body);
+  };
+}
+
+/* Anthropic の Messages API。body はそのまま渡す */
+async function postAnthropic(key, body) {
+  return postJson(PROVIDERS.anthropic.origin + '/v1/messages', anthropicHeaders(key), body);
 }
 
 /* 会社ごとの呼び方の差をここで吸う。-> { text, stop }
@@ -289,7 +421,7 @@ async function postAnthropic(key, body) {
 async function chat(system, messages, maxTokens) {
   const p = getProvider();
   const key = await useKey(p);
-  const model = getModel(p);
+  const { name: model, line } = await pickModel(p, key);
   const sys = String(system || '');
   const msgs = (messages || []).map(m => ({ role: m.role === 'assistant' ? 'assistant' : 'user', content: String(m.content || '') }));
 
@@ -299,6 +431,7 @@ async function chat(system, messages, maxTokens) {
       max_completion_tokens: Math.max(THINK_MIN_TOKENS, maxTokens),
       messages: (sys ? [{ role: 'system', content: sys }] : []).concat(msgs),
     });
+    noteUsed(p, line, data && data.model);
     const c = data && Array.isArray(data.choices) ? data.choices[0] : null;
     const fin = String((c && c.finish_reason) || '');
     return { text: String((c && c.message && c.message.content) || ''), stop: fin === 'length' ? 'max_tokens' : fin };
@@ -312,6 +445,7 @@ async function chat(system, messages, maxTokens) {
     if (sys) body.systemInstruction = { parts: [{ text: sys }] };
     const data = await postJson(PROVIDERS.gemini.origin + '/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
       { 'x-goog-api-key': key }, body);
+    noteUsed(p, line, data && data.modelVersion);
     const c = data && Array.isArray(data.candidates) ? data.candidates[0] : null;
     const parts = (c && c.content && Array.isArray(c.content.parts)) ? c.content.parts : [];
     const fin = String((c && c.finishReason) || '');
@@ -322,6 +456,7 @@ async function chat(system, messages, maxTokens) {
   }
 
   const data = await postAnthropic(key, { model, max_tokens: maxTokens, system: sys, messages: msgs });
+  noteUsed(p, line, data.model);
   const content = Array.isArray(data.content) ? data.content : [];
   return {
     text: content.filter(b => b && b.type === 'text' && b.text).map(b => b.text).join(''),
@@ -342,7 +477,7 @@ export async function ask(system, messages) {
    料金: 検索 1 回ごとに課金（1,000 回で $10）＋トークン代。1 回押すごとの検索は SEARCH_MAX_USES まで。
    返事が長くなって pause_turn で止まったら、そこまでの中身を渡して続けさせる（PAUSE_MAX 回まで）。
    2026-11-12 Issue #46: ほかの会社を選んでいるときは断る（最初は Anthropic だけ）。 */
-const SEARCH_TOOL = 'web_search_20250305';   /* Haiku は基本の版（dynamic filtering の版は Opus・Sonnet だけ） */
+const SEARCH_TOOL = 'web_search_20250305';   /* 基本の版。どの系統の今のモデルでも使える（新しい版が替わっても効くよう、これのままにする） */
 export const SEARCH_MAX_USES = 5;
 export const SEARCH_USES_CAP = 10;            /* キーワードを足したときの上限 */
 const PAUSE_MAX = 3;
@@ -365,14 +500,16 @@ export async function askWithSearchFull(system, userText, opts) {
   const texts = [];
   let stop = '';
   let searchError = '';
+  const { name: model, line } = await pickModel('anthropic', key);   /* 続きも同じ版で送るので、くり返しの前に 1 度だけ決める */
   for (let i = 0; i <= PAUSE_MAX; i++) {
     const data = await postAnthropic(key, {
-      model: getModel(),
+      model,
       max_tokens: SEARCH_MAX_TOKENS,
       system: String(system || ''),
       messages,
       tools: [{ type: SEARCH_TOOL, name: 'web_search', max_uses: uses }],
     });
+    noteUsed('anthropic', line, data.model);
     const content = Array.isArray(data.content) ? data.content : [];
     content.forEach(b => {
       if (b && b.type === 'text' && b.text) texts.push(b.text);
