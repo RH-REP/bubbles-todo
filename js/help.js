@@ -371,7 +371,8 @@ export function openHelp(opts) {
       waiting.remove();
       addBubble('ai', plainReply(shown) || '（返事が空だった）');
       if (cut) addBubble('system', CUT_LINE);
-      history.push({ role: 'assistant', content: shown || '' });   /* 区切りは会話の続きに入れない */
+      /* 区切りは会話の続きに入れない。空のまま入れると、次の質問から会社の API が「中身が空」と断り続ける（2026-12-26 Issue #111） */
+      history.push({ role: 'assistant', content: shown || '（返事が空だった）' });
       if (issue) addCandidate(issue, text);
       issueRow.hidden = false;
     } catch (err) {

@@ -566,6 +566,7 @@ ES モジュールが強くキャッシュされるので `Cache-Control: no-sto
 node tests/store.test.mjs
 node tests/sync.test.mjs
 node tests/sync-have.test.mjs               # 変わっていない記録を丸ごと取り直さない（2026-12-09 Issue #104）
+node tests/loginflow.test.mjs               # ログイン・ログアウトが、離れるときの保存で打ち消されない（2026-12-26 Issue #111）
 node tests/shared-fields.test.mjs
 node tests/span-sea.test.mjs
 node tests/folderbackup.test.mjs
@@ -698,6 +699,18 @@ bash tests/server-setup.test.sh
 - サーバーへ送る合図は出さない（送るのは書き換えたタブ自身）。記録の形・印・サーバーは変えていない
 - 残る限り: 同じ泡を 2 つのタブで直すと、泡 1 件ごとに新しいほうが残る（欄ごとには合わせない）。ほかのタブへ届くまでのごく短い間に両方が保存したときは、あとで届いた知らせで重なる
 - テスト: `node tests/tabs.test.mjs`（5 件。箱の中身を `store.absorbBox` に渡して知らせを真似る）
+
+### コードの見直しで直したもの（2026-12-26 Issue #111。版 2026-12-26a）
+
+機能は足していない。同期・ログイン・AI・バックアップのまわりを読み、不具合と言えるものだけを直した。
+
+- **ログアウトで「写しを消す」を選んでも、個人の写しが端末に残っていた**: 消した直後の読み直しで、画面を離れるときの保存がメモリの記録を書き戻していた。消す前に保存を止める（`js/loginflow.js`）。最後にサーバーと一致していた todo の写し（`bubble_todo_sync_base_…`）も一緒に消す（`js/oneserver.js`）
+- **ログインで合わせた「この端末だけ」の個人の泡が、画面から消えることがあった**: 同じ保存が、合わせる前の中身で箱を上書きしていた（泡は「合わせる前」の控えには残る）。合わせた箱を開いている記録にも重ねる（`js/loginflow.js`）
+- **同期が読み直すまで止まることがあった**: 返事の来ない要求が 1 つあると、次の同期が始まらなかった。1 回の要求を 120 秒で打ち切り、いつものやり直しに任せる（`js/sync.js`）
+- ログイン中の利用者の名前が、設定を保存し直したときに落ちていた（`js/sync.js`）
+- ヘルプの AI の返事が空だったあと、続けて訊くと断られ続けた（`js/help.js`）
+- フォルダに書いている最中に暗号化を始めると、平文のファイルが次の書き換えまで残った（`js/folderbackup.js`）
+- テスト: `node tests/loginflow.test.mjs`（3 件）、`node tests/folderbackup.test.mjs`（1 件足した）
 
 ### コード全体の見直しで直したもの（2026-12-05 Issue #102。版 2026-12-05a）
 

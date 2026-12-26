@@ -255,6 +255,22 @@ await test('暗号化して書く（Issue #48 の B 案）: 平文が残らず�
   assert.deepEqual(plain.boxes, {});
 });
 
+await test('書いている最中に暗号化を始めても、平文のファイルを残さない（Issue #111）', async () => {
+  const { fb, b } = await setup();
+  const dir = fakeDir();
+  await b.useFolder(dir);
+  /* 平文を書いている途中で止めておき、暗号化を始めてから先へ進める */
+  let go;
+  const gate = new Promise(r => { go = r; });
+  const real = dir.getFileHandle;
+  dir.getFileHandle = async (...args) => { dir.getFileHandle = real; await gate; return real(...args); };
+  const plain = b.runNow(true);
+  const enc = b.startEncrypt();
+  setTimeout(go, 300);
+  await Promise.all([plain, enc]);
+  assert.equal(JSON.parse(dir.files.get('bubbles-backup-2026-11-12.json')).format, fb.FORMAT_ENC);
+});
+
 /* ============================================================ */
 
 Date.now = REAL_NOW;

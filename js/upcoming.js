@@ -482,7 +482,6 @@ export function openUpcoming(opts) {
     list.textContent = '';
     const have = addedKeys(store.all());
     const n = events.length;
-    listBar.hidden = !n && !prefs.lastDay;
     listBar.hidden = !n;
     listHead.textContent = n ? '一覧 ' + n + '件' + (prefs.lastDay ? '（' + md(prefs.lastDay) + ' に調べた）' : '') : '';
     let section = '';

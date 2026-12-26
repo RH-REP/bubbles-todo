@@ -258,7 +258,12 @@ export function createFolderBackup(deps = {}) {
   /* 今すぐ書く。force なら中身が同じでも書く（「今すぐ控える」）。戻り値 状態 */
   async function runNow(force = false) {
     /* 書いている最中なら、その回を待つ（その後の変更は、次の 30 秒・10 分の回で書く） */
-    if (running) return running;
+    /* force のときは、その回が終わってからもう1回書く（2026-12-26 Issue #111）。前は待つだけだったので、
+       書いている最中に暗号化を始めると、その回の平文のファイルが、次に書き換えるまでフォルダに残った */
+    while (running) {
+      if (!force) return running;
+      try { await running; } catch (e) { /* 前の回の失敗は、前の回を呼んだ側が受ける */ }
+    }
     running = (async () => {
       conf = loadConf(ls);
       if (!supported) { set('unsupported'); return state; }

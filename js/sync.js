@@ -73,6 +73,9 @@ import { myRole } from './me.js';
 const PUSH_DELAY = 1500;      /* 保存してから送るまで。続けて打っている間はまとめる */
 const POLL_MS = 20000;        /* 開いている間、ほかの端末の書き換えを見に行く間隔 */
 const RETRY_MAX = 60000;      /* 届かないとき、見に行く間隔をここまで延ばす */
+/* 1 回の要求を待つ上限（2026-12-26 Issue #111）。返事の来ないまま止まった要求が 1 つあると、syncNow の running が立ったままになり、
+   読み直すまで同期が止まっていた。遅い回線で 4MB を送る分を見て長めにする。打ち切った書き込みがサーバーに届いていても、次の回で合わさる */
+const CALL_MS = 120000;
 /* この版が分かる記録の形の版。互換性の無い変更を入れたら1つ上げる（DEV_NOTES.md「記録の形の版」）。
    版 2（2026-11-24）: doc.projects（プロジェクトの記録。印 project:<id>・order:project）と、todo の project にプロジェクトの id（p_）。
    版 1 の端末はプロジェクトの記録を記録ごとに合わせず、todo の project の p_ を読み込みで落とす */
@@ -121,6 +124,8 @@ function readConf() {
         session: String(o.session || ''), sessionSpaces: Array.isArray(o.sessionSpaces) ? o.sessionSpaces : [],
         sessionExpires: Number(o.sessionExpires) || 0, sessionName: String(o.sessionName || ''),
         sessionOwner: typeof o.sessionOwner === 'boolean' ? o.sessionOwner : null,
+        /* 利用者の番号と名前（userOf）。読まずに saveConf すると、保存からも落ちる（2026-12-26 Issue #111） */
+        sessionUser: String(o.sessionUser || ''), sessionUserName: String(o.sessionUserName || ''),
       });
     }
   } catch (e) { /* 読めなければ繋がない */ }
@@ -128,7 +133,7 @@ function readConf() {
 }
 function blankConf() {
   return { url: '', token: '', shareToken: '', session: '', sessionSpaces: [], sessionExpires: 0, sessionName: '',
-    sessionOwner: null };
+    sessionOwner: null, sessionUser: '', sessionUserName: '' };
 }
 function saveConf() {
   if (!CONF_KEY) return;
@@ -252,6 +257,7 @@ async function call(method, body, path = '/api/data', auth = key()) {
       body ? { 'Content-Type': 'application/json' } : {}),
     body: body ? JSON.stringify(body) : undefined,
     cache: 'no-store',
+    signal: (typeof AbortSignal !== 'undefined' && AbortSignal.timeout) ? AbortSignal.timeout(CALL_MS) : undefined,
   });
   let json = null;
   try { json = await res.json(); } catch (e) { /* 中身が無い応答 */ }
@@ -435,8 +441,8 @@ export async function syncNow() {
       setStatus('outdated', e.message);
     } else {
       failures++;
-      /* fetch が投げる TypeError は「網に出られなかった」（文言はブラウザの英語）。字は揃える */
-      setStatus('error', (e instanceof TypeError || !e || !e.message) ? 'サーバーに届かない' : e.message);
+      /* fetch が投げる TypeError は「網に出られなかった」、TimeoutError・AbortError は CALL_MS で打ち切った（文言はブラウザの英語）。字は揃える */
+      setStatus('error', (e instanceof TypeError || !e || !e.message || e.name === 'TimeoutError' || e.name === 'AbortError') ? 'サーバーに届かない' : e.message);
     }
   } finally {
     running = false;
@@ -486,7 +492,8 @@ export const sync = {
   /* パスキーの通行証を捨てる（住所は残す）。サーバーへの取り消しは passkey.js の logoutPasskey */
   dropPasskeySession() {
     const old = conf.session;
-    conf = Object.assign(conf, { session: '', sessionSpaces: [], sessionExpires: 0, sessionName: '', sessionOwner: null });
+    conf = Object.assign(conf, { session: '', sessionSpaces: [], sessionExpires: 0, sessionName: '', sessionOwner: null,
+      sessionUser: '', sessionUserName: '' });
     saveConf();
     clearTimeout(timer);
     setStatus('off');

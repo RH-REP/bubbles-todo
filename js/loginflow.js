@@ -6,6 +6,7 @@
    logoutFlow  … 個人の写しを残すか消すかを聞いて（既定は残す）、ログアウトする */
 import { ensureServer, loginPlan, applyLogin, replacePersonal, logoutPersonal } from './oneserver.js';
 import { regionConf, personalId } from './regions.js';
+import { boxKey } from './spacelist.js';
 import { store } from './store.js';
 import { sync } from './sync.js';
 import { logoutPasskey } from './passkey.js';
@@ -81,6 +82,14 @@ export async function finishLogin(url, out) {
     if (store.space() === personalId(r.id)) store.applyState({ doc: {}, stamps: {} });
   }
   const n = applyLogin(uid, plan);
+  /* 合わせた箱を、開いている記録（メモリの中）にも重ねる（2026-12-26 Issue #111）。
+     重ねないと、このあとの読み直しで画面を離れるときの保存（sea.js の flushAll）が、合わせる前の中身で箱を上書きする。
+     「この端末だけ」の個人はもう控えに移してあるので、そこの泡が画面から消えていた */
+  if (plan.kind === 'merge') {
+    let raw = null;
+    try { raw = localStorage.getItem(boxKey(store.space())); } catch (e) { /* 読めなければ重ねない */ }
+    store.absorbBox(raw);
+  }
   if (!sync.usePasskeySessionRegion(r.id, url, out)) throw new Error('ログインを覚えられなかった');
   await fetchMe();
   if (n > 0) {
@@ -106,6 +115,9 @@ export async function logoutFlow(ask = true) {
   const c = regionConf(L.rid) || {};
   dropSession(L.rid, c.url || L.url);
   await logoutPasskey(L.url, L.session);
+  /* 写しを消すなら、開いている記録をもう書かない（2026-12-26 Issue #111）。呼んだ側がすぐ読み直すので、
+     止めないと、画面を離れるときの保存（sea.js の flushAll）が消した写しを丸ごと書き戻す */
+  if (!keep && store.space() === personalId(L.rid)) store.halt();
   logoutPersonal(keep);
   saveMe(null);
   return true;

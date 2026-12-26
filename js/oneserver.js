@@ -238,6 +238,7 @@ export function replacePersonal(userId, now = Date.now(), st = ls()) {
     if (raw) st.setItem(keep, raw);
     st.removeItem(box);
     st.removeItem('bubble_todo_sync_seen_' + pid);
+    st.removeItem('bubble_todo_sync_base_' + pid);   /* 前の人の todo の写し（js/sync.js の BASE_KEY。2026-12-26 Issue #111） */
     /* 同期が覚えている「前に合わせた個人の番号」も消す（js/sync.js の PERSON_KEY。新しい人の個人を最初から読む） */
     st.removeItem('bubble_todo_sync_person');
     st.removeItem('bubble_todo_sync_person_' + theServer(st).id);
@@ -253,7 +254,12 @@ export function logoutPersonal(keep, st = ls()) {
   const r = theServer(st);
   try {
     if (box) st.removeItem(box);
-    if (r) st.removeItem('bubble_todo_sync_seen_' + personalId(r.id, st));
+    if (r) {
+      const pid = personalId(r.id, st);
+      st.removeItem('bubble_todo_sync_seen_' + pid);
+      /* 最後にサーバーと一致していた todo の写し（js/sync.js の BASE_KEY）。泡の中身を丸ごと持つので、一緒に消す（2026-12-26 Issue #111） */
+      st.removeItem('bubble_todo_sync_base_' + pid);
+    }
     st.removeItem(OWNER_KEY);
   } catch (e) { /* 消せなくても、ログアウトはする */ }
 }
