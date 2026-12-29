@@ -44,6 +44,8 @@ function isWideScreen() {
   try { return !!(window.matchMedia && window.matchMedia('(min-width: 720px)').matches); } catch (e) { return false; }
 }
 import { makeComposeOpts } from '../composeopts.js';   /* 書くときに選べる項目（Issue #99） */
+import { VIEW_OPEN, VIEW_ALL, NO_TAG, VIEW_NAME, defaultKey, filterChoices, toggleKey, pruneKeys, filterName, isDefault,
+  buildFilterPop } from '../tagfilter.js';   /* タグのフィルター。今日の画面と共通（Issue #112） */
 import { loadPrefs, savePrefs, applyChanges, PREFS_EVENT } from '../prefs.js';    /* リスト表示を開いたときの形（Issue #40）・一覧の並び（Issue #69） */
 
 /* --- 海に出すバブルの上限（利用者の指示）---
@@ -225,11 +227,8 @@ const FALLBACK_COLORS = [
 const CENTER_NAME = 'ぜんぶ';
 /* 中央の海の**行き先としての名前**は「ぜんぶ」のまま（リスト表示／フィルターで
    ぜんぶに届く場所なので）。**いま何が映っているか**の名前はこちら。
-   既定はタグ無しだけを映すので、「ぜんぶ」と名乗ると嘘になる。 */
+   ふだんはフィルターの名前（既定は「未完了」。Issue #112）。これはタグの無い版の逃げだけ */
 const CENTER_VIEW_NAME = 'タグ無し';
-/* 絞っている間の面の名前。名前が変わることが「いま絞っている」の合図（追補4 §2） */
-/* 絞っているのに名前が引けなかったときの逃げ（ふつうは通らない） */
-const NARROW_NAME = 'フィルター中';
 /* 絞り込みが見るタグ。ユーザーの作ったタグは条件に入れない（追補4 §2）。
    完了はそもそも中央に出ないので入れない */
 
@@ -502,12 +501,14 @@ function calIcon() {
 const PAST_ONLY = '\u0000past';
 const FUTURE_ONLY = '\u0000future';
 const PAST_NAME = '今日より前';
-/* 未完了（2026-12-03 ユーザーの指示「長期保留、完了以外の全てが見れるものを作って（未完了を確認したい）」）。
-   タグ・日付を問わず、完了でも長期保留（期間の外を含む）でもないものを全部出す。ほかの行と重ねても「または」なので、これ 1 つで足りる */
-const OPEN_ALL = '\u0000open';
-const OPEN_NAME = '未完了';
+/* 未完了（2026-12-03 ユーザーの指示「長期保留、完了以外の全てが見れるものを作って（未完了を確認したい）」）は
+   js/tagfilter.js の VIEW_OPEN。タグ・日付を問わず、完了でも長期保留（期間の外を含む）でもないものを全部出す。
+   2026-12-30 Issue #112: 一覧の並び・選び方・選び札を今日の画面と同じ部品（js/tagfilter.js）にし、既定を未完了にした。
+   既定は設定（tagView）で選ぶ。narrowSet は空にならない（何も選ばなければ既定の 1 つが入る） */
 const FUTURE_NAME = '今日より後';
-const narrowSet = new Set();
+function tagViewDef() { try { return defaultKey(loadPrefs().tagView); } catch (e) { return defaultKey(); } }
+let narrowDef = tagViewDef();
+let narrowSet = new Set([narrowDef]);
 let shown = false;
 let unsubscribe = null;
 let ro = null;
@@ -745,7 +746,7 @@ function isDoneItem(t) {
 /* 絞り込みが効いているか。
    タグ API が無い版では中央がもともと store.floating()（＝未分類だけ）なので、
    絞っても何も変わらない。そういう版では切り替え自体を出さない。 */
-function narrowOn() { return narrowSet.size > 0 && hasTags(); }
+function narrowOn() { return hasTags() && !isDefault(narrowSet, narrowDef); }
 
 /* 新しいほうから SEA_MAX 件だけ残す。**並びは元のまま**——
    drift はノードを id で使い回すので、並べ替えると使い回しが崩れる。
@@ -828,7 +829,10 @@ function swappedKeep(face, list, max) {
   return new Set(sw.visible);
 }
 
-/* 中央の海の既定＝**タグが1つも付いておらず、今日より後の日も付いていないもの**
+/* 2026-12-30 Issue #112 で、既定は「未完了」になった（設定の tagView で選べる）。
+   下の説明は、いまは「タグ無し」を選んだときの眺めの決まりとして残る。
+
+   前の既定＝**タグが1つも付いておらず、今日より後の日も付いていないもの**
    （利用者の指示）。
 
    前は「今日・未整理・仕事・プライベートは出す／きっかけ・すきま・長期保留は出さない」
@@ -851,16 +855,15 @@ function centerItems() {
   if (!hasTags()) return capForSea(store.floating(), 'center');
   const key = todayKeySafe();
   const live = store.all().filter(t => !isDoneItem(t));
-  if (!narrowSet.size) {
-    return capForSea(live.filter(t => !tagsOfSafe(t.id).length && !hasFutureDay(t, key) && !spanHeldSafe(t, key)), 'center');
-  }
   /* 選んだうちの**どれかが当てはまれば出す**（「または」）。
      絞ったあとにも上限はかける——絞り込みは「どれを見るか」で、
      一度に出す数の話とは別だから */
   return capForSea(live.filter(t => {
     const tags = tagsOfSafe(t.id);
     for (const k of narrowSet) {
-      if (k === OPEN_ALL) { if (!isHoldItem(t)) return true; }
+      if (k === VIEW_ALL) return true;                       /* ぜんぶ＝長期保留も。完了は下の海だけ */
+      else if (k === VIEW_OPEN) { if (!isHoldItem(t)) return true; }
+      else if (k === NO_TAG) { if (!tags.length && !hasFutureDay(t, key) && !spanHeldSafe(t, key)) return true; }
       else if (k === PAST_ONLY) { if (hasPastDay(t, key)) return true; }
       else if (k === FUTURE_ONLY) { if (hasFutureDay(t, key)) return true; }
       else if (tags.indexOf(k) >= 0) return true;
@@ -871,51 +874,18 @@ function centerItems() {
 }
 
 /* 絞り込みに出す一覧。**完了は出さない**（下の海とふりかえりに専用の道がある）。
-   先頭の「ぜんぶ」は選択の取り消しで、重ねる対象ではない（id が null） */
+   並び・小見出しは js/tagfilter.js（今日の画面と同じ。Issue #112）。日付の行は海だけ */
 function narrowChoices() {
-  /* 先頭は選択の取り消し。**押すと既定の眺め（タグ無しだけ）に戻る**ので、
-     「ぜんぶ」ではなくその眺めの名前を出す（押した先に在るものを名乗る） */
-  /* 並び（Issue #88「自分で作ったタグを主に使うからデフォルトで1番上にして」）：
-       取り消し → 自分のタグ → 最初からあるタグ（今日・きっかけ・すきま・長期保留）→ 日付
-     「自分のタグ」は special でないもの（最初から置いてある 仕事・プライベート も、
-     名前を変えたり消したりできるので、こちらに入れる）。並びは作った順のまま。
-     group は一覧の小見出しに使う（openNarrowPop） */
-  const out = [{ id: null, name: CENTER_VIEW_NAME, group: 'clear' }, { id: OPEN_ALL, name: OPEN_NAME, group: 'open' }];
-  const mine = [];
-  const fixed = [];
-  if (has('tags')) {
-    try {
-      (store.tags() || []).forEach(t => {
-        if (!t || typeof t.id !== 'string' || t.id === 'done') return;
-        /* 設定で隠したタグは出さない（Issue #90）。いま絞っているものだけは、外せるように残す */
-        if (t.hidden && !narrowSet.has(t.id)) return;
-        const row = { id: t.id, name: nameOf(t), color: colorOf(t, null) };
-        if (t.special) fixed.push(Object.assign(row, { group: 'fixed' }));
-        else mine.push(Object.assign(row, { group: 'mine' }));
-      });
-    } catch (err) { /* タグの無い版 */ }
-  }
-  return out.concat(mine, fixed, [
-    { id: PAST_ONLY, name: PAST_NAME, group: 'date' },
-    { id: FUTURE_ONLY, name: FUTURE_NAME, group: 'date' },
-  ]);
+  let tags = [];
+  if (has('tags')) { try { tags = store.tags() || []; } catch (err) { /* タグの無い版 */ } }
+  return filterChoices({
+    tags, skip: ['done'], set: narrowSet, colorOf: t => colorOf(t, null),
+    dates: [{ id: PAST_ONLY, name: PAST_NAME }, { id: FUTURE_ONLY, name: FUTURE_NAME }],
+  });
 }
 
-/* 絞り込みの一覧の小見出し（Issue #88「選択しやすいUIにして」）。
-   行が増えても、どこに何があるかを目で探せるように */
-const NARROW_GROUP_NAME = { mine: '自分のタグ', fixed: '最初からあるタグ', date: '日付' };
-
-/* いま絞っているものの名前。絞っていなければ null。
-   2つ以上あるときは「◯◯ と 2つ」——全部並べると札からはみ出すため */
-function narrowName() {
-  if (!narrowSet.size) return null;
-  const all = narrowChoices();
-  const names = [...narrowSet]
-    .map(k => (all.find(x => x.id === k) || {}).name)
-    .filter(n => typeof n === 'string' && n);
-  if (!names.length) return null;
-  return names.length === 1 ? names[0] : names[0] + ' と ' + (names.length - 1) + 'つ';
-}
+/* いまの眺めの名前（既定のときも「未完了」などを返す） */
+function narrowName() { return filterName(narrowSet, narrowChoices()); }
 
 function faceItems(face) {
   if (face === 'center') return centerItems();
@@ -2712,16 +2682,11 @@ function setGathering(on) {
    契約 §7 の「リスト表示は全件が並ぶ」は、**既定の話**として残っている——
    何も選んでいなければ全件。選んだぶんだけ狭まる。 */
 
-/* id が null なら全部やめる。それ以外は入れ／外しの切り替え */
-function setNarrow(tagId) {
-  if (tagId === null || tagId === undefined) {
-    if (!narrowSet.size) return;
-    narrowSet.clear();
-  } else if (narrowSet.has(tagId)) {
-    narrowSet.delete(tagId);
-  } else {
-    narrowSet.add(tagId);
-  }
+/* 押した行を反映する。未完了・ぜんぶは 1 つだけ、ほかは入れ／外し（js/tagfilter.js の toggleKey） */
+function setNarrow(id) { applyNarrow(toggleKey(narrowSet, id, narrowDef)); }
+
+function applyNarrow(next) {
+  narrowSet = next;
   /* 整列中はグリッドのほう、ふだんは海のほうを組み直す。
      **ここで renderGrid を呼ばないと、リスト表示の上でフィルターを触っても
      一覧が変わらない**（ボタンの札だけ変わって、中身が古いまま残る）。 */
@@ -2732,17 +2697,27 @@ function setNarrow(tagId) {
 
 /* 消えたタグを選んだままにしない（設定でタグを消したときなど） */
 function pruneNarrow() {
-  if (!narrowSet.size) return false;
-  const ok = new Set(narrowChoices().map(c => c.id));
-  let changed = false;
-  [...narrowSet].forEach(k => { if (!ok.has(k)) { narrowSet.delete(k); changed = true; } });
-  return changed;
+  const next = pruneKeys(narrowSet, narrowChoices(), narrowDef);
+  if (next === narrowSet) return false;
+  narrowSet = next;
+  return true;
+}
+
+/* 設定で既定を変えたら、既定のまま見ているときだけ新しい既定に替える（選んだタグは残す） */
+function onTagViewPref() {
+  const def = tagViewDef();
+  if (def === narrowDef) return;
+  const was = isDefault(narrowSet, narrowDef);
+  narrowDef = def;
+  if (was) applyNarrow(new Set([def]));
+  else renderChrome();
 }
 
 /* --- 絞り込みの選び札（利用者の指示でタグごとに増やした） ---
    前は「しぼる」⇄「もどす」の2択トグルだった。タグが増えると2択では足りないので、
-   小さな一覧を出す形にした。**戻し方は一覧の先頭（ぜんぶ）**——
-   別のボタンにすると、絞っている間だけ現れる的が増える。 */
+   小さな一覧を出す形にした。**戻し方は一覧の先頭（未完了・ぜんぶ）**——
+   別のボタンにすると、絞っている間だけ現れる的が増える。
+   中身は今日の画面と同じ部品（js/tagfilter.js の buildFilterPop。Issue #112） */
 let narrowPop = null;
 
 function closeNarrowPop(restoreFocus) {
@@ -2756,59 +2731,11 @@ function closeNarrowPop(restoreFocus) {
 
 function openNarrowPop() {
   if (closeNarrowPop(true)) return;
-  const pop = el('div', 'sea-narrow-pop');
-  pop.setAttribute('role', 'menu');
-  pop.setAttribute('aria-label', 'フィルター');
-  const rows = [];
-  let lastGroup = 'clear';
-  narrowChoices().forEach(c => {
-    /* まとまりが変わるところに小見出し。押せない文字なので矢印キーの移動には入らない
-       （下の keydown は button だけを数える） */
-    if (c.group && c.group !== lastGroup && NARROW_GROUP_NAME[c.group]) {
-      const h = el('div', 'sea-narrow-head');
-      h.setAttribute('role', 'presentation');
-      h.textContent = NARROW_GROUP_NAME[c.group];
-      pop.appendChild(h);
-    }
-    lastGroup = c.group;
-    const b = el('button', 'sea-narrow-row');
-    b.type = 'button';
-    /* 「ぜんぶ」は選択の取り消しなので、印を持たない普通の項目。
-       残りは重ねられるので、入り切りのある項目（menuitemcheckbox） */
-    const isClear = c.id === null;
-    b.setAttribute('role', isClear ? 'menuitem' : 'menuitemcheckbox');
-    if (!isClear) b.setAttribute('aria-checked', narrowSet.has(c.id) ? 'true' : 'false');
-    else b.classList.add('is-clear');
-    const dot = el('span', 'dot');
-    dot.setAttribute('aria-hidden', 'true');
-    if (c.color) dot.style.setProperty('--tcd', c.color);
-    else dot.classList.add('is-none');
-    const nm = el('span', 'nm');
-    nm.textContent = c.name;                 /* ユーザーの文字。innerHTML には入れない */
-    b.appendChild(dot);
-    b.appendChild(nm);
-    b.addEventListener('click', ev => {
-      ev.preventDefault();
-      setNarrow(c.id);
-      /* **重ねられるので、選んでも閉じない。**続けて足せるようにしておく。
-         「ぜんぶ」だけは、押した時点で選ぶものが無くなるので閉じる */
-      if (c.id === null) { closeNarrowPop(true); return; }
-      rows.forEach(r => {
-        if (r.id === null) return;
-        r.btn.setAttribute('aria-checked', narrowSet.has(r.id) ? 'true' : 'false');
-      });
-    });
-    rows.push({ id: c.id, btn: b });
-    pop.appendChild(b);
+  const pop = buildFilterPop({
+    className: 'sea-narrow-pop', choices: narrowChoices(),
+    has: id => narrowSet.has(id), onPick: setNarrow, onClose: closeNarrowPop,
   });
-  pop.addEventListener('keydown', ev => {
-    const rows = Array.from(pop.querySelectorAll('button'));
-    const i = rows.indexOf(document.activeElement);
-    if (ev.key === 'Escape') { ev.preventDefault(); closeNarrowPop(true); return; }
-    if (ev.key === 'ArrowDown') { ev.preventDefault(); rows[(i + 1 + rows.length) % rows.length].focus(); return; }
-    if (ev.key === 'ArrowUp') { ev.preventDefault(); rows[(i - 1 + rows.length) % rows.length].focus(); return; }
-    if (ev.key === 'Tab') closeNarrowPop(false);
-  });
+  pop.dataset.screen = 'sea.filter'; pop.dataset.screenLayer = '3';
   stage.appendChild(pop);
   /* 小さい画面でスキンが海の生き物なら、フィルターは泳ぐクラゲ（Issue #96 の 8・9 回目の返事。js/swim.js・css/screens/sea.css）。
      動いている所の真下に出す（面の左右・下からはみ出さない）。大きい画面では前のボタンの真下で、置き場は CSS のまま */
@@ -2847,16 +2774,16 @@ function syncNarrowBtn() {
   const show = curFace === 'center' && hasTags();
   narrowBtn.hidden = !show;
   if (!show) closeNarrowPop(false);
-  const nm = narrowName();
+  const nm = narrowName(), on = narrowOn();
   /* ボタンがいまの眺めの名前を名乗る（Issue #84 で名札と1つにした。出している間は名札を隠す＝renderChrome）。
-     絞っていなければ「タグ無し」、絞っていればその名前 */
-  narrowLabel.textContent = nm || CENTER_VIEW_NAME;
-  narrowBtn.setAttribute('aria-pressed', nm ? 'true' : 'false');
-  narrowBtn.classList.toggle('is-on', !!nm);
-  narrowBtn.setAttribute('aria-label', nm
+     既定の眺めでなければ縁を立てる（今日の画面の syncFilterBtn と同じ） */
+  narrowLabel.textContent = nm;
+  narrowBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  narrowBtn.classList.toggle('is-on', on);
+  narrowBtn.setAttribute('aria-label', on
     ? '「' + nm + '」でフィルターしている。押すと選び直す'
-    : 'いまは「' + CENTER_VIEW_NAME + '」を表示している。押すとフィルターを選ぶ');
-  narrowBtn.title = 'フィルター';
+    : 'いまは「' + nm + '」を表示している。押すとタグでフィルターする');
+  narrowBtn.title = 'タグでフィルター';
 }
 
 /* ---------------- ランダムスタート ----------------
@@ -3432,14 +3359,14 @@ function renderGrid() {
   const list = listItems();
 
   gridEmpty.hidden = list.length > 0;
-  const nm = narrowName();
-  /* いま何を映しているかの名前。優先は さがす > フィルター > 海の名前。
-     中央の海のときは名前を出さない（面の名札が「ぜんぶ」を出しているので重ねない） */
-  const seaNm = curFace === 'center' ? '' : nameOf(faceTag(curFace));
-  const what = nm || seaNm;
+  /* いま何を映しているかの名前。優先は さがす > 中央ではフィルター、ほかの海ではその海の名前
+     （フィルターは中央の海にだけ効くので、ほかの海で名乗らない） */
+  const what = curFace === 'center' ? (hasTags() ? narrowName() : '') : nameOf(faceTag(curFace));
+  let none = false;                       /* まだ 1 つも書いていない（はじめの案内を出す） */
+  if (!list.length && curFace === 'center') { try { none = !store.all().some(t => !isDoneItem(t)); } catch (err) { none = false; } }
   gridEmpty.textContent = q
     ? '「' + gridQ.trim() + '」は見つからない。'
-    : (what ? '「' + what + '」には何も無い。' : 'まだ何も無い。下に書くと、ここに並ぶ。');
+    : (what && !none ? '「' + what + '」には何も無い。' : 'まだ何も無い。下に書くと、ここに並ぶ。');
   const doneView = !q && isDoneFace();
   if (gridCap) {
     const ord = listOrder() === 'old' ? '古い順' : '新しい順';   /* Issue #69 */
@@ -3667,7 +3594,7 @@ function renderChrome() {
   const tag = faceTag(curFace);
   /* 絞っている間は面の名前が変わる。これが「いま絞っている」の常時の合図（追補4 §2） */
   const narrow = curFace === 'center' && narrowOn();
-  const name = curFace !== 'center' ? nameOf(tag) : (narrow ? (narrowName() || NARROW_NAME) : CENTER_VIEW_NAME);
+  const name = curFace !== 'center' ? nameOf(tag) : (hasTags() ? narrowName() : CENTER_VIEW_NAME);
 
   /* 面が中央ひとつしか無いなら、名前を出さない（選びようがないものに名札は要らない）。
      ただし絞っている間は、名前そのものが合図なので必ず出す */
@@ -3900,32 +3827,22 @@ function miniBubble(burst) {
 }
 
 /* 中央の海が空のときの言葉。
-   絞っていないとき … 従来のヒント（書き方の案内）
-   絞っていて0件 … 未達を名指ししない。「ここには何も無い」だけ言って、戻し方を添える
-   （「全部片付いています」も「まだ0件です」も、どちらも数の話になってしまう／追補4 §2） */
-/* 中央が空のとき、言うことは3つに分かれる。
-   ・まだ何も書いていない        … はじめの案内
-   ・絞った先に無い              … 戻り方
-   ・書いたものが全部タグを持つ  … **既定はタグ無しだけ**なので、それを言う
-     （ここを言わないと「書いたのに消えた」に見える。既定を絞った以上、要る） */
+   ・まだ何も書いていない      … はじめの案内（書き方のヒント）
+   ・いまの眺めに当てはまらない … 「ここには何も無い」だけ言って、ほかの見方を添える
+     （言わないと「書いたのに消えた」に見える。「全部片付いています」も「まだ0件です」も数の話になるので言わない／追補4 §2） */
 function syncHint() {
   const onCenter = !gathering && curFace === 'center';
   const empty = onCenter && centerItems().length === 0;
-  const narrow = narrowOn();
   let anything = false;
-  if (empty && !narrow) {
+  if (empty) {
     try { anything = store.all().some(t => !isDoneItem(t)); } catch (err) { anything = false; }
   }
-  hint.hidden = !(empty && !narrow && !anything);
+  hint.hidden = !(empty && !anything);
   if (centerEmpty) {
-    const show = empty && (narrow || anything);
+    const show = empty && anything;
     centerEmpty.hidden = !show;
-    if (show) {
-      centerEmpty.innerHTML = narrow
-        ? 'フィルターの先には何も無い。<br>フィルターで「' + CENTER_VIEW_NAME + '」を選ぶと、もとの眺め。'
-        : 'ここに漂うのは、タグの付いていないものだけ。<br>'
-          + 'タグの付いたものは「▽フィルター」から、<br>ぜんぶは「⇅リスト表示」から見える。';
-    }
+    /* 名前は決まった字だけ（タグの名前は利用者の字なので、innerHTML に入れない） */
+    if (show) centerEmpty.innerHTML = 'フィルターの先には何も無い。<br>フィルターで「' + VIEW_NAME[VIEW_ALL] + '」を選ぶと、ほかのものも見える。';
   }
 }
 
@@ -4279,7 +4196,7 @@ export default {
     grid.appendChild(capRow);
     syncSortBtn(true);
     /* 設定の「この端末の表示」で並びを変えたときも、開いている一覧を描き直す */
-    window.addEventListener(PREFS_EVENT, () => { if (gathering && gridMode === 'list') renderGrid(); });
+    window.addEventListener(PREFS_EVENT, () => { onTagViewPref(); if (gathering && gridMode === 'list') renderGrid(); });
     gridEmpty = el('p', 'sea-grid-empty', 'まだ何も無い。下に書くと、ここに並ぶ。');
     gridEmpty.hidden = true;
     grid.appendChild(gridEmpty);
@@ -4542,14 +4459,14 @@ export default {
 
   /* 中央の海を、このタグだけに絞る（左のメニューの名前タップ用。利用者の指示 2026-09-25）。
      海になっていないタグ（買い物など）の項目は、どの面にも出ない——
-     中央は既定でタグ無しだけなので。絞れば中央に出るので、そこで盤を開ける。
-     setNarrow はトグルなので、いったん全部やめてから1つ入れる。
-     絞りは利用者が「ぜんぶ」を押すまで残る（なぞって面を移っても解けないのと同じ扱い） */
-  narrowTo(tagId) {
+     絞れば中央に出るので、そこで盤を開ける。
+     絞りは利用者がほかの眺めを選ぶまで残る（なぞって面を移っても解けないのと同じ扱い） */
+  narrowTo(tagId, id) {
     if (typeof tagId !== 'string' || !tagId) return false;
+    /* 探す泡がもう中央に出ているなら、眺めは替えない（既定が未完了になり、たいてい出ている。Issue #112） */
+    if (id && centerItems().some(t => t.id === id)) return true;
     if (!narrowChoices().some(c => c.id === tagId)) return false;
-    setNarrow(null);
-    setNarrow(tagId);
+    applyNarrow(new Set([tagId]));
     return true;
   },
 };

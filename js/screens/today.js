@@ -16,7 +16,9 @@ import { el, toast, fromFeedback } from '../ui.js';
 import { playComplete, playSfx } from '../sound.js';
 import { describe, eligible, localPicks, sendList, buildSuggestPrompt, parseSuggest, keyable, firstable } from '../suggest.js';
 import { SIZES, firstState, showFirstRow } from '../priority.js';
-import { PREFS_EVENT } from '../prefs.js';
+import { loadPrefs, PREFS_EVENT } from '../prefs.js';
+import { VIEW_OPEN, VIEW_ALL, NO_TAG, VIEW_NAME, defaultKey, filterChoices, toggleKey, pruneKeys, filterName, isDefault,
+  buildFilterPop } from '../tagfilter.js';   /* タグのフィルター。海の画面と共通（Issue #112） */
 import { makeComposeOpts } from '../composeopts.js';   /* 書くときに選べる項目（Issue #99） */
 import { hasKey, askFull } from '../ai.js';
 import { aiOn } from '../edition.js';
@@ -868,45 +870,36 @@ function setQuad(on) {
 
    > 今日TODOにもタグのフィルターを追加して
 
-   海の「▽ フィルター」と同じ形・同じ選び方（js/screens/sea.js の openNarrowPop）。
-   ・1段目の ≡ の右に置く（Issue #92 で形と場所を海の「タグ無し ▽」にそろえた）。札は「ぜんぶ ▽」、選ぶとそのタグの名前を名乗る
-   ・選んだタグの**どれかが付いているもの**を出す（「または」）。重ねて選べる。先頭の「ぜんぶ」で取り消す
+   海のフィルターと同じ部品（js/tagfilter.js。2026-12-30 Issue #112。並び・選び方・選び札はそちら）。
+   ・1段目の ≡ の右に置く（Issue #92 で形と場所を海にそろえた）。札はいまの眺めの名前（既定は「未完了 ▽」。設定の tagView で選ぶ）
+   ・未完了 … 完了していないもの。ぜんぶ … 完了したものも（Issue #112 の前の既定）
+   ・選んだタグの**どれかが付いているもの**を出す（「または」）。重ねて選べる。完了したものも、そのタグなら出す
    ・泡・四つに分ける・一覧・さいころの全部に効く（見えているものと引く対象を食い違わせない）
-   ・並び：ぜんぶ → 自分のタグ → 最初からあるタグ → 「タグ無し」（海の一覧と同じ順。Issue #88）
-     「今日」「完了」は出さない（この画面の泡はどれもその日に置いたもの。済んだものは一覧で分かれる）
+   ・「今日」「完了」の行は出さない（この画面の泡はどれもその日に置いたもの）
    ・「タグ無し」は、今日・完了のほかにタグが付いていないもの
    ・選んだものは、アプリを開いている間だけ覚える（日を移っても残る。海のフィルターとは別に持つ）
    ・件数は出さない（契約 §0） */
-const NO_TAG = '__none';
-const ALL_NAME = 'ぜんぶ';
+const ALL_NAME = VIEW_NAME[VIEW_ALL];
 const FILTER_SKIP = ['today', 'done'];
-const FILTER_GROUP_NAME = { mine: '自分のタグ', fixed: '最初からあるタグ', other: 'そのほか' };
-const filterSet = new Set();
+function tagViewDef() { try { return defaultKey(loadPrefs().tagView); } catch (e) { return defaultKey(); } }
+let filterDef = tagViewDef();
+let filterSet = new Set([filterDef]);      /* 空にならない（何も選ばなければ既定の 1 つ） */
 let filterBtn = null, filterLabel = null, filterPop = null;
 
 function hasTagApi() {
   return typeof store.tags === 'function' && typeof store.tagsOf === 'function';
 }
 
-function filterChoices() {
-  const out = [{ id: null, name: ALL_NAME, group: 'clear' }];
-  if (!hasTagApi()) return out;
-  const mine = [], fixed = [];
-  try {
-    (store.tags() || []).forEach(t => {
-      if (!t || typeof t.id !== 'string' || FILTER_SKIP.indexOf(t.id) >= 0) return;
-      /* 設定で隠したタグは出さない（Issue #90）。いま絞っているものだけは、外せるように残す */
-      if (t.hidden && !filterSet.has(t.id)) return;
-      const row = { id: t.id, name: t.name, color: t.color, group: t.special ? 'fixed' : 'mine' };
-      (t.special ? fixed : mine).push(row);
-    });
-  } catch (e) { /* タグの無い版 */ }
-  return out.concat(mine, fixed, [{ id: NO_TAG, name: 'タグ無し', group: 'other' }]);
+function filterChoicesNow() {
+  let tags = [];
+  if (hasTagApi()) { try { tags = store.tags() || []; } catch (e) { /* タグの無い版 */ } }
+  return filterChoices({ tags, skip: FILTER_SKIP, set: filterSet });
 }
 
-/* その泡を出すか。何も選んでいなければ全部出す */
+/* その泡を出すか */
 function passFilter(t) {
-  if (!filterSet.size || !hasTagApi() || !t) return true;
+  if (!hasTagApi() || !t || filterSet.has(VIEW_ALL)) return true;
+  if (filterSet.has(VIEW_OPEN)) return !isDoneItem(t);
   let tags;
   try { tags = (store.tagsOf(t.id) || []).filter(k => FILTER_SKIP.indexOf(k) < 0); }
   catch (e) { return true; }
@@ -918,41 +911,37 @@ function passFilter(t) {
 }
 
 /* 消えたタグを選んだままにしない（設定でタグを消したときなど） */
-function pruneFilter() {
-  if (!filterSet.size) return;
-  const ok = new Set(filterChoices().map(c => c.id));
-  [...filterSet].forEach(k => { if (!ok.has(k)) filterSet.delete(k); });
-}
+function pruneFilter() { filterSet = pruneKeys(filterSet, filterChoicesNow(), filterDef); }
 
-/* いま絞っているものの名前。絞っていなければ null。2つ以上は「◯◯ と 2つ」 */
-function filterName() {
-  if (!filterSet.size) return null;
-  const all = filterChoices();
-  const names = [...filterSet].map(k => (all.find(x => x.id === k) || {}).name)
-    .filter(n => typeof n === 'string' && n);
-  if (!names.length) return null;
-  return names.length === 1 ? names[0] : names[0] + ' と ' + (names.length - 1) + 'つ';
+/* いまの眺めの名前（既定のときも「未完了」などを返す） */
+function viewName() { return filterName(filterSet, filterChoicesNow()); }
+
+/* 設定で既定を変えたら、既定のまま見ているときだけ新しい既定に替える（選んだタグは残す） */
+function onTagViewPref() {
+  const def = tagViewDef();
+  if (def === filterDef) return;
+  if (isDefault(filterSet, filterDef)) filterSet = new Set([def]);
+  filterDef = def;
+  render();
 }
 
 function syncFilterBtn() {
   if (!filterBtn) return;
   filterBtn.hidden = !hasTagApi();
   if (filterBtn.hidden) { closeFilterPop(false); return; }
-  const nm = filterName();
-  filterLabel.textContent = nm || ALL_NAME;
-  filterBtn.classList.toggle('is-on', !!nm);
-  filterBtn.setAttribute('aria-pressed', nm ? 'true' : 'false');
-  filterBtn.setAttribute('aria-label', nm
+  const nm = viewName(), on = !isDefault(filterSet, filterDef);
+  filterLabel.textContent = nm;
+  filterBtn.classList.toggle('is-on', on);
+  filterBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  filterBtn.setAttribute('aria-label', on
     ? '「' + nm + '」でフィルターしている。押すと選び直す'
-    : 'いまは' + ALL_NAME + 'を表示している。押すとタグでフィルターする');
+    : 'いまは「' + nm + '」を表示している。押すとタグでフィルターする');
   filterBtn.title = 'タグでフィルター';
 }
 
-/* id が null なら全部やめる。それ以外は入れ／外しの切り替え */
+/* 押した行を反映する。未完了・ぜんぶは 1 つだけ、ほかは入れ／外し（js/tagfilter.js の toggleKey） */
 function setFilter(id) {
-  if (id === null) { if (!filterSet.size) return; filterSet.clear(); }
-  else if (filterSet.has(id)) filterSet.delete(id);
-  else filterSet.add(id);
+  filterSet = toggleKey(filterSet, id, filterDef);
   closeMenu();
   render();
 }
@@ -969,53 +958,11 @@ function closeFilterPop(restoreFocus) {
 function openFilterPop() {
   if (closeFilterPop(true)) return;
   if (!stage) return;
-  const pop = el('div', 'today-filter-pop');
-  pop.setAttribute('role', 'menu');
-  pop.setAttribute('aria-label', 'タグでフィルター');
+  const pop = buildFilterPop({
+    className: 'today-filter-pop', choices: filterChoicesNow(),
+    has: id => filterSet.has(id), onPick: setFilter, onClose: closeFilterPop,
+  });
   pop.dataset.screen = 'today.filter'; pop.dataset.screenLayer = '3';
-  const rows = [];
-  let lastGroup = 'clear';
-  filterChoices().forEach(c => {
-    /* まとまりが変わるところに小見出し。押せない文字なので矢印キーの移動には入らない */
-    if (c.group !== lastGroup && FILTER_GROUP_NAME[c.group]) {
-      const h = el('div', 'tf-head');
-      h.setAttribute('role', 'presentation');
-      h.textContent = FILTER_GROUP_NAME[c.group];
-      pop.appendChild(h);
-    }
-    lastGroup = c.group;
-    const b = el('button', 'tf-row');
-    b.type = 'button';
-    const isClear = c.id === null;
-    b.setAttribute('role', isClear ? 'menuitem' : 'menuitemcheckbox');
-    if (isClear) b.classList.add('is-clear');
-    else b.setAttribute('aria-checked', filterSet.has(c.id) ? 'true' : 'false');
-    const dot = el('span', 'dot');
-    dot.setAttribute('aria-hidden', 'true');
-    if (c.color) dot.style.setProperty('--tcd', c.color);
-    else dot.classList.add('is-none');
-    const nm = el('span', 'nm');
-    nm.textContent = c.name;                 /* ユーザーの文字。innerHTML には入れない */
-    b.appendChild(dot);
-    b.appendChild(nm);
-    b.addEventListener('click', ev => {
-      ev.preventDefault();
-      setFilter(c.id);
-      /* 重ねられるので、選んでも閉じない。「ぜんぶ」だけは押した時点で閉じる（海と同じ） */
-      if (isClear) { closeFilterPop(true); return; }
-      rows.forEach(r => { if (r.id !== null) r.btn.setAttribute('aria-checked', filterSet.has(r.id) ? 'true' : 'false'); });
-    });
-    rows.push({ id: c.id, btn: b });
-    pop.appendChild(b);
-  });
-  pop.addEventListener('keydown', ev => {
-    const bs = Array.from(pop.querySelectorAll('button'));
-    const i = bs.indexOf(document.activeElement);
-    if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); closeFilterPop(true); return; }
-    if (ev.key === 'ArrowDown') { ev.preventDefault(); bs[(i + 1 + bs.length) % bs.length].focus(); return; }
-    if (ev.key === 'ArrowUp') { ev.preventDefault(); bs[(i - 1 + bs.length) % bs.length].focus(); return; }
-    if (ev.key === 'Tab') closeFilterPop(false);
-  });
   stage.appendChild(pop);
   /* クラゲ（泳ぐフィルター。Issue #96 の 7 回目の返事）の真下に出す。面の左右からははみ出さない */
   try {
@@ -1093,10 +1040,10 @@ function addFromComposer() {
   cInput.focus({ preventScroll: true });
   render();
   /* フィルターの外のものを書いたら、消えたのではないと言う（Issue #89） */
-  if (filterSet.size && !passFilter(t)) {
+  if (!passFilter(t)) {
     toast('「' + trim(body) + '」を置いた。フィルターの外なので、いまは見えない', {
       label: ALL_NAME + 'を見る',
-      on: () => setFilter(null),
+      on: () => setFilter(VIEW_ALL),
     });
   }
 }
@@ -1112,9 +1059,9 @@ function syncEmptyNote() {
   if (!l1 || !l2) return;
   const n = offsetOf(curDay());
   /* フィルターで全部外れたとき（Issue #89）。置いていないのとは違うので、戻し方を言う */
-  if (filterSet.size && dayItems(curDay()).length) {
-    l1.textContent = 'フィルターに当てはまるものは無い。';
-    l2.textContent = '「' + (filterName() || '') + ' ▽」から「' + ALL_NAME + '」を選ぶと、もとの眺め。';
+  if (dayItems(curDay()).length) {
+    l1.textContent = filterSet.has(VIEW_OPEN) ? '未完了のものは無い。' : 'フィルターに当てはまるものは無い。';
+    l2.textContent = '「' + viewName() + ' ▽」から「' + ALL_NAME + '」を選ぶと、この日に置いたものが全部見える。';
     return;
   }
   if (n === 0) {
@@ -2795,7 +2742,7 @@ export default {
       else if (WIDE_MQ.addListener) WIDE_MQ.addListener(onWide);
     }
     /* 設定のスキンを変えたら（Issue #96 の 9 回目の返事）。body の印（skin-sea）は js/app.js の applyPrefs が付けるので、そのあとで */
-    window.addEventListener(PREFS_EVENT, () => setTimeout(() => { applySwimLayout(isWideScreen()); renderCorners(lastPlate); }, 0));
+    window.addEventListener(PREFS_EVENT, () => setTimeout(() => { onTagViewPref(); applySwimLayout(isWideScreen()); renderCorners(lastPlate); }, 0));
     /* 起動の直後に印がまだ付いていないことがあるので、1 回だけ見直す */
     setTimeout(() => { applySwimLayout(isWideScreen()); renderCorners(lastPlate); }, 0);
     document.addEventListener('pointerdown', onFilterOutside, true);
@@ -2862,7 +2809,12 @@ export default {
   /* 今日へ戻す（引き出しの名前タップ用。利用者の指示 2026-09-25）。
      明日を映したまま引き出しから「今日に置いたもの」を開こうとすると、
      その泡はこの面に無い。開く前に今日へ戻してから探す */
-  showToday() { goDay(todayKey()); },
+  showToday(id) {
+    goDay(todayKey());
+    /* 探す泡がいまのフィルターの外（完了したものなど）なら、ぜんぶにして見えるようにする（Issue #112） */
+    const t = id ? store.get(id) : null;
+    if (t && !passFilter(t)) setFilter(VIEW_ALL);
+  },
 
   onShow() {
     shown = true;

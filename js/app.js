@@ -49,6 +49,7 @@ import { isSolo, aiOn } from './edition.js';
 import { buildIssueTitlePrompt, cleanIssueTitle, failLine } from './research.js';
 /* この端末の表示（Issue #36）。起動時の画面・タブの並び・body の印（pref-wind・pref-hide-tags） */
 import { loadPrefs, PREFS_EVENT, visibleTabs } from './prefs.js';
+import { NO_TAG } from './tagfilter.js';
 import { startLocalMods, pauseLocalMods } from './localmod.js';
 import { actorFor, fetchMe, seaMembers, myRole, userName, initialOf, meInfo } from './me.js';
 import { moveTargets, openMoveSea } from './movesea.js';
@@ -404,16 +405,16 @@ function revealItem(t) {
     const tags = Array.isArray(t.tags) ? t.tags : [];
     const tg = tags.find(x => ids.indexOf(x) >= 0);
     face = tg || 'center';
-    /* タグはあるが、どのタグも海になっていない（買い物など）。
-       中央は既定でタグ無しだけなので、そのタグに絞って出す（sea.js の narrowTo） */
-    if (!tg && tags.length) narrow = tags[0];
+    /* どのタグも海になっていない（買い物など）か、タグが無い。中央にいま出ていなければ
+       （数の上限で隠れている・別のタグで絞っている）、そのタグ・タグ無しに絞って出す（sea.js の narrowTo） */
+    if (!tg) narrow = tags.length ? tags[0] : NO_TAG;
   }
   show(screen);
   const scr = SCREENS.find(x => x.id === screen);
   if (screen === 'sea' && face && scr && typeof scr.openFace === 'function') scr.openFace(face);
-  if (screen === 'sea' && narrow && scr && typeof scr.narrowTo === 'function') scr.narrowTo(narrow);
+  if (screen === 'sea' && narrow && scr && typeof scr.narrowTo === 'function') scr.narrowTo(narrow, t.id);
   /* 今日の画面が別の日を映していたら、今日へ戻してから探す */
-  if (screen === 'today' && scr && typeof scr.showToday === 'function') scr.showToday();
+  if (screen === 'today' && scr && typeof scr.showToday === 'function') scr.showToday(t.id);
   const esc = (window.CSS && typeof CSS.escape === 'function') ? CSS.escape(t.id) : t.id;
 
   /* 泡が**落ち着くまで**待ってから寄せる（2026-09-25 の不具合の直し）。
