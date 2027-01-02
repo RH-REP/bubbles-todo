@@ -1012,30 +1012,32 @@ bash tests/server-setup.test.sh
       service worker の登録が無いブラウザは押したらすぐ強制更新（画面のキャッシュを消して読み直す。2026-11-12）、登録はあるが新しい版がまだ無ければ「まだ見つからない」
     - 帯が出ている間は、帯の高さを `--guard-h` に入れて `html.has-guard` を付け、`--safe-t` に足す。上の段（海の帯・≡・歯車・!）がそろって帯の下へ下がり、海の切り替えも押せる
   - **互換性の無い変更を入れる手順**（古い版が読み書きすると記録が壊れる変更）:
-    1. `js/sync.js` の `SCHEMA` を1つ上げ、その変更を入れた版を作る（`sw.js` と `js/version.js` の版も上げる）
-    2. 新しい版を**先に配る**（サーバーの `update.command`。PWA は次に開いたとき、または帯・設定の [今すぐ更新] で入れ替わる）
-    3. Android の app（Capacitor。`www/` を中に同梱）は**自動では入れ替わらない**。`npm run android:build` で作り直して入れ直す
-    4. 配り終えてから、サーバーを `--min-schema <新しい版>` で起動し直す。まだ古い端末は 426 で止まり、帯で更新を求められる（記録は消えない）
-       - VM では `tools/server-setup.sh` の `min-schema-set <版>` で上げる（2026-11-24）。控え `<記録の置き場>/.setup.<サービス名>` に `MIN_SCHEMA` を覚え、
-         unit の ExecStart に `--min-schema <版>` を載せて restart する。`update`（oracle_apps の自動の取り込みを含む）で unit を書き直しても、控えから読むので残る。
-         今の値は `min-schema` で見る（控えと unit の両方を出す）
-       - **同じ記録の置き場を書くサービスは、全部で上げる。**片方だけ上げると、古い端末がもう片方の住所から書けてしまう。
-         今の公開の形は、`bubbles-public`（前の住所）と `bubbles-lab`（新しい住所）の2つが同じ置き場 `$HOME/bubbles-public` を書く:
-         ```bash
-         BUBBLES_DATA=$HOME/bubbles-public BUBBLES_SERVICE=bubbles-public BUBBLES_PORT=8932 bash $HOME/bubbles-public-code/tools/server-setup.sh min-schema-set 2
-         BUBBLES_DATA=$HOME/bubbles-public BUBBLES_SERVICE=bubbles-lab BUBBLES_PORT=8933 bash $HOME/bubbles-lab-code/tools/server-setup.sh min-schema-set 2
-         ```
-       - **上げる前に確かめること**: 両方の住所で、新しい版（版 2 なら 2026-11-24d 以降）が配られていること。
-         `curl -s https://<前の住所>/js/version.js` と `curl -s https://<新しい住所>/js/version.js` の `BUBBLES_VERSION`。
-         古いままなら、先にそのサービスで `update`（両方の clone に `min-schema-set` が入るのも、取り込んだあと）
-       - 戻すときは `min-schema-set 1`
-    5. 同じ記録を読み書きする gantt_todo・diary も、同じ版を送るように直す（仕様書 §6）
+    （2027-01-02 のユーザーの指示「それぞれ自動で上がるように手順にして」で、手のコマンドで上げる形から替えた。次からもこの順）
+    1. `js/sync.js` の `SCHEMA` を1つ上げ、その変更を入れた版を出す（`sw.js` と `js/version.js` の版も上げる）。
+       PWA は次に開いたとき、または帯・設定の [今すぐ更新] で入れ替わる。
+       Android の app（Capacitor。`www/` を中に同梱）は**自動では入れ替わらない**。`npm run android:build` で作り直して入れ直す
+    2. 同じ記録を読み書きする gantt・diary・秘書が、新しい版を名乗る版を出す（仕様書 §6）
+    3. **公開中の版が、どれも 1・2 の版以降になったのを見る**（bubble は2つの住所の `/js/version.js` の `BUBBLES_VERSION`、gantt と diary は `/api/version`）。
+       出しただけで済んだとしない。自動の更新は、試験が落ちると前の版のまま止まる
+    4. **別のコミットで** `tools/server-setup.sh` の `RELEASED_MIN_SCHEMA`（配り終えた版）を上げて push する。1 と一緒にしない。
+       次の自動の更新（`update`）が unit の ExecStart に `--min-schema <版>` を載せて restart する。同じ記録の置き場を書く2つのサービス
+       （`bubbles-public`・`bubbles-lab`）が、それぞれの更新で上がる。`SCHEMA` を超える数は `tests/test_server.py` が落とし、`update` も unit を書く前に止まる
+    5. 2つの住所の `GET /api/data` の `minSchema` が上がったのを見る。片方だけだと、古い端末がもう片方の住所から書ける。
+       まだ古い端末は 426 で止まり、帯で更新を求められる（記録は消えない）
+  - **手で決めるとき**（戻すときなど）: `min-schema-set <版>`。控え `<記録の置き場>/.setup.<サービス名>` に `MIN_SCHEMA` を覚え、`RELEASED_MIN_SCHEMA` より勝つ（`update` のあとも残る）。
+    `min-schema-set auto` で控えから外し、自動に返す。今の値は `min-schema` で見る（控えと unit の両方）。同じ置き場を書く2つのサービスの両方で打つ:
+    ```bash
+    BUBBLES_DATA=$HOME/bubbles-public BUBBLES_SERVICE=bubbles-public BUBBLES_PORT=8932 bash $HOME/bubbles-public-code/tools/server-setup.sh min-schema-set 1
+    BUBBLES_DATA=$HOME/bubbles-public BUBBLES_SERVICE=bubbles-lab BUBBLES_PORT=8933 bash $HOME/bubbles-lab-code/tools/server-setup.sh min-schema-set 1
+    ```
+    テスト: `python3 -m unittest tests/test_server_setup_schema.py`、通しは `bash tests/server-setup.test.sh`
   - **版 2（2026-11-24 ユーザーの決定。議事録 `261124_プロジェクトを海の中の記録にする`）**: プロジェクトを海の記録の1件にする。
     - `doc.projects[]` = `{ id: 'p_…', name, color, start, due, goal, lead, status: 'active'|'paused'|'done', createdAt, ext, …知らない欄 }`。印は `project:<id>`・`order:project`。
       記録ごとに新しいほうが残り、消すときは消した印（`js/merge.js` の `LIST_KEYS`）。**この欄を持たない海には、空の欄も並びの印も作らない**（版を上げただけで書き込みを起こさない）
     - todo の `project` はプロジェクトの id（`p_`）を指す。指す先が無い・消えたプロジェクトなら「プロジェクトなし」として読み、値は消さない。タグの id を指す古い値もそのまま読む
     - bubble は作らない・直さない。泡の盤の名前の下に「プロジェクト：〈名前〉」を小さく出すだけ（止めている・終えたなら添える）。海の帯・タグの向きには出さない。作る・直すのは gantt
-    - サーバーの既定の `--min-schema` は 1 のまま（版 2 の端末は版 1 のサーバーにそのまま書ける）。上げるのはユーザーが VM で（版 2 を配り終えてから）。
+    - `server.py` の既定の `--min-schema` は 1 のまま（版 2 の端末は版 1 のサーバーにそのまま書ける。gantt と秘書の試験が、既定のサーバーに版を名乗らずに書く）。
+      公開中のサービスは `RELEASED_MIN_SCHEMA=2` を自動の更新が載せて 2 になる（2027-01-02。前の「上げるのはユーザーが VM で」を置き換えた）。
       **gantt は `minSchema` が 2 になるまでプロジェクトを作らない・直さない**：版 1 の端末は `todo.project` の `p_` を読み込みで落とし、
       プロジェクトの記録を知らない欄として「手元の写しが勝つ」形で合わせ、印 `project:*` を落とす（古い写しで戻す。`tests/projects.test.mjs` が版 1 の合わせ方の写し `tests/fixtures/merge-v1.mjs` で確かめる）
     - テスト: `node tests/projects.test.mjs`

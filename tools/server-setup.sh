@@ -64,8 +64,10 @@
 #
 # 記録の形の版（2026-11-24）:
 #   bash bubbles-todo/tools/server-setup.sh min-schema        # 受け付ける最も古い版（--min-schema）を見る
-#   bash bubbles-todo/tools/server-setup.sh min-schema-set 2  # 上げる（控え .setup.<サービス名> に覚え、unit に載せて restart）
-#   同じ記録の置き場を2つのサービスが書くなら、両方のサービスで打つ（README「記録の形の版」）
+#   ふだんは打たない。下の RELEASED_MIN_SCHEMA を、update が unit に載せる（2027-01-02）
+#   bash bubbles-todo/tools/server-setup.sh min-schema-set 1     # 手で決める（戻すときなど。控え .setup.<サービス名> に覚え、自動より勝つ）
+#   bash bubbles-todo/tools/server-setup.sh min-schema-set auto  # 手の値を消して自動に返す
+#   同じ記録の置き場を2つのサービスが書くなら、手で決めるときは両方のサービスで打つ（README「記録の形の版」）
 #
 # 2026-10-25: Tailscale の形（合言葉で入り、tailscale serve で tailnet にだけ見せる）は外した（利用者の指示）。
 #   手順と考え方は tech_stack の記録に残し、例のコードはこの repo の履歴（commit 0263e6a まで）にある。
@@ -85,7 +87,11 @@ SETUP_FILE="$DATA/.setup.$SERVICE"
 SETUP_READ="$SETUP_FILE"
 [[ -f "$SETUP_READ" ]] || SETUP_READ="$DATA/.setup"
 OLD_MODE=""
-MIN_SCHEMA=""    # 受け付ける最も古い記録の形の版（server.py --min-schema）。空なら付けない（server.py の既定 1）
+# 配り終えた記録の形の版（2027-01-02）。上げて push すると、次の update（自動の更新を含む）で unit に載る。
+# 上げるのは、端末・gantt・diary・秘書の公開中の版が全部そろってから、別のコミットで（README「互換性の無い変更を入れる手順」）。
+# js/sync.js の SCHEMA は超えられない（tests/test_server.py が落ち、update は unit を書く前に止まる）
+RELEASED_MIN_SCHEMA=2
+MIN_SCHEMA=""    # 手で決めた版（min-schema-set。控えに覚える）。空なら自動＝RELEASED_MIN_SCHEMA を載せる
 if [[ -f "$SETUP_READ" ]]; then
   while IFS='=' read -r k v; do
     case "$k" in
@@ -166,7 +172,8 @@ pull_clone() {
   exec env BUBBLES_PULLED=1 bash "$DIR/tools/server-setup.sh" "$CMD"
 }
 
-# 控え（.setup.<サービス名>）を書く。update・2回目の install で書き直しても、記録の形の版（MIN_SCHEMA）は残す
+# 控え（.setup.<サービス名>）を書く。update・2回目の install で書き直しても、手で決めた記録の形の版（MIN_SCHEMA）は残す。
+# 自動のときは行を書かない（書くと、次に RELEASED_MIN_SCHEMA を上げても古い数が勝つ）
 save_setup() {
   { printf 'MODE=public\nDOMAIN=%s\nCADDY=%s\n' "$DOMAIN" "$CADDY"
     if [[ -n "$MIN_SCHEMA" ]]; then printf 'MIN_SCHEMA=%s\n' "$MIN_SCHEMA"; fi
@@ -206,8 +213,7 @@ need_mode() {
 
 server_args() {
   printf -- '--auth passkey --origin https://%s --trust-proxy' "$DOMAIN"
-  [[ -n "$MIN_SCHEMA" ]] && printf -- ' --min-schema %s' "$MIN_SCHEMA"
-  return 0
+  printf -- ' --min-schema %s' "${MIN_SCHEMA:-$RELEASED_MIN_SCHEMA}"
 }
 
 write_unit() {
@@ -466,27 +472,29 @@ sys.stdout.write("\n".join(lines[:start] + repl + lines[end + 1:]))
   else ok "$old の節を外しました（前の形は ${bak}）。DuckDNS の名前を消すかは別に決める"; fi
 }
 
-# 記録の形の版（2026-11-24）。受け付ける最も古い版を見る・上げる。
+# 記録の形の版（2026-11-24）。受け付ける最も古い版を見る・手で決める（auto で自動に返す。2027-01-02）。
 # 上げると、それより古い版の端末の書き込みは 426 で断られ、端末に「古い版」の帯が出る（記録は消えない）。
-# 先に新しい版の端末を配ってから上げる（README「記録の形の版」）。コードの取り込みとテストはしない（update で行う）
+# ふだん上げるのは RELEASED_MIN_SCHEMA（README「記録の形の版」）。コードの取り込みとテストはしない（update で行う）
 cmd_min_schema() {
   local unit_v=""
   [[ -f "$UNIT" ]] && unit_v="$(sed -n 's/^ExecStart=.*--min-schema \([0-9]*\).*/\1/p' "$UNIT")"
-  printf '   %s: 控え %s・unit %s（空なら server.py の既定 1）\n' "$SERVICE" "${MIN_SCHEMA:-1}" "${unit_v:-1}"
+  printf '   %s: 控え %s・unit %s（控えが auto なら、配り終えた版 %s を update が載せる）\n' \
+    "$SERVICE" "${MIN_SCHEMA:-auto}" "${unit_v:-1}" "$RELEASED_MIN_SCHEMA"
 }
 cmd_min_schema_set() {
   local n="${1:-}"
-  [[ "$n" =~ ^[1-9][0-9]{0,2}$ ]] || die "版の数を入れてください（例: min-schema-set 2）"
+  [[ "$n" == auto || "$n" =~ ^[1-9][0-9]{0,2}$ ]] || die "版の数か auto を入れてください（例: min-schema-set 1、min-schema-set auto）"
   need_mode; need_linux
   PY="$(command -v python3)" || die "python3 がありません"
   [[ -f "$UNIT" ]] || die "$UNIT がありません（先に install する）"
-  say "記録の形の版（${SERVICE}）: ${MIN_SCHEMA:-1} → $n"
-  MIN_SCHEMA="$n"
+  say "記録の形の版（${SERVICE}）: ${MIN_SCHEMA:-auto} → $n"
+  MIN_SCHEMA="${n#auto}"
   save_setup
-  ok "$SETUP_FILE に MIN_SCHEMA=$n を覚えた（update で unit を書き直しても残る）"
+  if [[ -n "$MIN_SCHEMA" ]]; then ok "$SETUP_FILE に MIN_SCHEMA=$n を覚えた（update で unit を書き直しても残る。自動に返すのは min-schema-set auto）"
+  else ok "$SETUP_FILE から MIN_SCHEMA を外した（これからは配り終えた版を update が載せる）"; fi
   write_unit
   health
-  ok "$SERVICE は版 $n より古い端末の書き込みを 426 で断る。同じ記録の置き場を書くほかのサービスでも打つ"
+  ok "$SERVICE は版 ${MIN_SCHEMA:-$RELEASED_MIN_SCHEMA} より古い端末の書き込みを 426 で断る。同じ記録の置き場を書くほかのサービスでも打つ"
 }
 
 token_cmd() {
@@ -524,5 +532,5 @@ case "$CMD" in
   update) cmd_update ;;
   status) cmd_status ;;
   uninstall) cmd_uninstall ;;
-  *) die "使い方: bash $0 [install|update|status|uninstall|copy-data|old-name redirect|remove|machine-add 名前 [--key-file パス] [--read-only]|machine-list|machine-remove 名前|oauth-list|oauth-revoke id|invite-add 名前 [me|me:<番号>|share|海の ID をコンマで]|invite-list|passkey-list|passkey-person 名前 <番号|new>|passkey-space 名前 add|remove ID|sea-list|sea-add 名前 [ID] [色]|sea-rename ID 名前|sea-remove ID|passkey-remove 名前|request-list|request-ok 字 [置き場]|request-no 字|limit|limit-set 数|min-schema|min-schema-set 版]" ;;
+  *) die "使い方: bash $0 [install|update|status|uninstall|copy-data|old-name redirect|remove|machine-add 名前 [--key-file パス] [--read-only]|machine-list|machine-remove 名前|oauth-list|oauth-revoke id|invite-add 名前 [me|me:<番号>|share|海の ID をコンマで]|invite-list|passkey-list|passkey-person 名前 <番号|new>|passkey-space 名前 add|remove ID|sea-list|sea-add 名前 [ID] [色]|sea-rename ID 名前|sea-remove ID|passkey-remove 名前|request-list|request-ok 字 [置き場]|request-no 字|limit|limit-set 数|min-schema|min-schema-set 版|auto]" ;;
 esac

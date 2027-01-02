@@ -4,6 +4,7 @@
 """
 import json
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -354,6 +355,15 @@ class ServerTest(unittest.TestCase):
         self.assertEqual((code, json.loads(body)), (426, {'error': 'upgrade', 'minSchema': 2}))
         self.assertEqual(self.req('PUT', '/api/data', {'base': 0, 'data': {'doc': {}}}, schema='2')[0], 200)
         self.assertEqual(self.req('PUT', '/api/data', {'base': 1, 'data': {'doc': {}}}, schema='3')[0], 200)
+
+    def test_released_min_schema_is_not_above_client_schema(self):
+        """自動の更新が載せる版（server-setup.sh の RELEASED_MIN_SCHEMA）は、同じコードの端末の SCHEMA を超えない。
+        超えると、配っている端末が全部 426 で止まる。VM の update もこの試験を流し、落ちれば unit を書く前に止まる"""
+        root = Path(__file__).resolve().parent.parent
+        released = re.findall(r'^RELEASED_MIN_SCHEMA=(\d+)$', (root / 'tools/server-setup.sh').read_text(encoding='utf-8'), re.M)
+        schema = re.findall(r'^export const SCHEMA = (\d+);', (root / 'js/sync.js').read_text(encoding='utf-8'), re.M)
+        self.assertEqual((len(released), len(schema)), (1, 1), 'どちらかの行の形が変わった')
+        self.assertLessEqual(int(released[0]), int(schema[0]))
 
     def test_default_min_schema_1_takes_schema_2_with_projects(self):
         """記録の形の版 2 の端末（2026-11-24）は、既定の --min-schema 1 のサーバーにそのまま書ける。

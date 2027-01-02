@@ -74,7 +74,7 @@ out="$(run env BUBBLES_DOMAIN=bubbles.example.org bash "$T/code/tools/server-set
 grep -q "http://127.0.0.1:$PORT/api/health が応えた" <<<"$out" || { echo "$out"; fail "health"; }
 pass "install が最後まで通り、サーバーが応えた"
 
-grep -q "^ExecStart=.*server.py --host 127.0.0.1 --port $PORT --data-dir $T/home/bubbles-data --auth passkey --origin https://bubbles.example.org --trust-proxy$" "$u" \
+grep -q "^ExecStart=.*server.py --host 127.0.0.1 --port $PORT --data-dir $T/home/bubbles-data --auth passkey --origin https://bubbles.example.org --trust-proxy --min-schema 2$" "$u" \
   || fail "unit の ExecStart: $(grep ExecStart "$u")"
 grep -q "^ReadWritePaths=$T/home/bubbles-data$" "$u" || fail "unit の ReadWritePaths"
 grep -q "^ProtectHome=read-only$" "$u" || fail "unit の ProtectHome"
@@ -110,8 +110,17 @@ grep -q -- "--auth passkey --origin https://bubbles.example.org" "$u" || fail "�
 pass "2回目も update も、環境変数なしで同じ形のまま通る"
 
 # --- 記録の形の版（2026-11-24）: min-schema・min-schema-set。控えに覚え、update・install で unit を書き直しても残る ---
-if grep -q -- "--min-schema" "$u"; then fail "既定で --min-schema が付いた"; fi
-grep -q "控え 1・unit 1" <<<"$(setup min-schema 2>&1)" || fail "min-schema が既定の 1 を出さない"
+# 2027-01-02: 控えに値が無ければ、配り終えた版（RELEASED_MIN_SCHEMA）が載る。手で決めた値が勝ち、auto で自動に返る
+sf="$T/home/bubbles-data/.setup.bubbles-todo"
+grep -q -- "--min-schema 2$" "$u" || fail "既定で配り終えた版が付かない"
+if grep -q "^MIN_SCHEMA=" "$sf"; then fail "自動なのに控えに MIN_SCHEMA が書かれた"; fi
+grep -q "控え auto・unit 2" <<<"$(setup min-schema 2>&1)" || fail "min-schema が auto と配り終えた版を出さない"
+setup min-schema-set 1 >/dev/null 2>&1 || fail "min-schema-set 1 が止まった"
+setup update >/dev/null 2>&1 || fail "min-schema-set 1 のあとの update が止まった"
+grep -q -- "--min-schema 1$" "$u" || fail "手で決めた 1 が update で消えた"
+setup min-schema-set auto >/dev/null 2>&1 || fail "min-schema-set auto が止まった"
+grep -q -- "--min-schema 2$" "$u" || fail "auto で配り終えた版に戻らない"
+if grep -q "^MIN_SCHEMA=" "$sf"; then fail "auto のあとも控えに MIN_SCHEMA が残った"; fi
 if setup min-schema-set abc >/dev/null 2>&1; then fail "数でない版を受けた"; fi
 if setup min-schema-set 0 >/dev/null 2>&1; then fail "版 0 を受けた"; fi
 outm="$(setup min-schema-set 2 2>&1)" || { echo "$outm"; fail "min-schema-set が止まった"; }
@@ -125,7 +134,7 @@ grep -q -- "--min-schema 2$" "$u" || fail "update で --min-schema が消えた:
 outmi="$(setup install 2>&1)" || { echo "$outmi"; fail "min-schema-set のあとの install が止まった"; }
 grep -q -- "--min-schema 2$" "$u" && grep -q "^MIN_SCHEMA=2$" "$T/home/bubbles-data/.setup.bubbles-todo" \
   || fail "install で --min-schema か控えが消えた"
-pass "min-schema-set 2 が控え・unit・動いている server.py に載り、update と install のあとも残る（既定では付かない）"
+pass "min-schema-set 2 が控え・unit・動いている server.py に載り、update と install のあとも残る（既定は配り終えた版。auto で返る）"
 
 # --- clone の設定に branch.main.merge が2つあっても取り込める（2026-11-18。名前なしの git pull は
 #     「Cannot fast-forward to multiple branches」で止まる）。版が進めば、取り込んだ版のスクリプトで打ち直す ---
@@ -180,7 +189,7 @@ cmp -s "$T/main.before" "$T/etc/caddy/Caddyfile" || fail "site の形で Caddyfi
 s="$T/etc/caddy/sites/bubbles-lab.caddy"
 grep -q "^bubbles.app-laboratory.duckdns.org {" "$s" && grep -q "reverse_proxy 127.0.0.1:$PORT2" "$s" || fail "sites/ の節に名前とポートが無い"
 if grep -q "__" "$s"; then fail "節に埋め残しがある"; fi
-grep -q -- "--origin https://bubbles.app-laboratory.duckdns.org --trust-proxy$" "$T/unit/bubbles-lab.service" || fail "新しい unit の origin"
+grep -q -- "--origin https://bubbles.app-laboratory.duckdns.org --trust-proxy --min-schema 2$" "$T/unit/bubbles-lab.service" || fail "新しい unit の origin"
 grep -q "caddy validate" "$T/calls.log" && grep -q "systemctl reload caddy" "$T/calls.log" || fail "validate と reload をしていない"
 if grep -q "systemctl restart caddy" "$T/calls.log"; then fail "site の形で Caddy を restart した（ほかの名前も止まる）"; fi
 cmp -s "$T/f2b.before" "$T/etc/fail2ban/filter.d/bubbles.conf" || fail "前の bubble の fail2ban の設定が書き換わった"
@@ -230,7 +239,7 @@ grep -q "^ReadWritePaths=$OLD$" "$T/unit/bubbles-lab.service" || fail "新しい
 cmp -s "$T/main.before" "$T/etc/caddy/Caddyfile" || fail "同じ置き場の site の install で Caddyfile が書き換わった"
 : > "$T/calls.log"
 outsh2="$(setup update 2>&1)" || { echo "$outsh2"; fail "前のサービスの update が止まった"; }
-grep -q -- "--origin https://bubbles.example.org --trust-proxy$" "$u" || fail "前のサービスの名前が新しい名前に変わった"
+grep -q -- "--origin https://bubbles.example.org --trust-proxy --min-schema 2$" "$u" || fail "前のサービスの名前が新しい名前に変わった"
 grep -q "systemctl restart caddy" "$T/calls.log" || fail "前のサービスが main の形でなくなった"
 grep -q "^bubbles.example.org {" "$T/etc/caddy/Caddyfile" && [[ "$(grep -c '^import /etc/caddy/sites/\*\.caddy$' "$T/etc/caddy/Caddyfile")" == 1 ]] \
   || fail "前のサービスの update で Caddyfile の形が変わった"
